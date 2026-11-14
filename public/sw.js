@@ -41,16 +41,20 @@ self.addEventListener("push", (event) => {
   }
 
   const title = data.title || "TAZQOR";
+  const origin = self.location.origin;
   const options = {
     body: data.body || "",
-    icon: "/icon-192.png",
-    badge: "/icon-192.png",
-    tag: data.tag || "tazqor-notif",
+    icon: origin + "/icon-192.png",
+    badge: origin + "/icon-192.png",
+    image: data.image || undefined,
+    tag: data.tag || ("tazqor-" + Date.now()),
     renotify: true,
     data: { url: data.url || "/dashboard" },
     actions: data.actions || [],
-    vibrate: [200, 100, 200],
-    requireInteraction: data.requireInteraction || false,
+    vibrate: [300, 150, 300, 150, 300],
+    requireInteraction: true,
+    silent: false,
+    timestamp: Date.now(),
   };
 
   event.waitUntil(self.registration.showNotification(title, options));

@@ -394,13 +394,49 @@ export async function PATCH(
               .eq("id", order.customer_id)
               .maybeSingle();
             const custName = custRow?.shop_name || custRow?.name || "Customer";
+
+            const orderTotal = (orderItems || []).reduce(
+              (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
+              0
+            );
+            const itemsSummary = (orderItems || [])
+              .slice(0, 2)
+              .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
+              .join(", ") + ((orderItems || []).length > 2 ? ` +${(orderItems || []).length - 2} more` : "");
+
             const { sendPushToAllDevices } = await import("@/lib/notifications/push");
+            const { formatINR } = await import("@/lib/formatting/currency");
+
             await sendPushToAllDevices(auth.db, businessId, {
-              title: `✅ Delivered: ${custName}`,
-              body: `${order.order_number} delivered • Stock deducted & bill auto-created`,
+              title: `🚚 Delivered: ${custName} (${formatINR(orderTotal)})`,
+              body: `${order.order_number} • ${itemsSummary} • Stock deducted & bill created`,
               url: `/orders/${orderId}`,
               tag: `order-delivered-${orderId}`,
+              requireInteraction: true,
             });
+
+            // Check if any stock finished or is low after this delivery
+            const { data: lowStock } = await auth.db
+              .from("v_stock_summary")
+              .select("total_quantity_on_hand, stock_status, product_variants(name, products(name))")
+              .eq("business_id", businessId)
+              .in("stock_status", ["low_stock", "out_of_stock"])
+              .limit(1);
+
+            if (lowStock && lowStock.length > 0) {
+              const ls = lowStock[0];
+              const p = ls.product_variants as any;
+              const prodName = p?.products?.name || "Product";
+              const packName = p?.name || "";
+              const rem = Number(ls.total_quantity_on_hand) || 0;
+              await sendPushToAllDevices(auth.db, businessId, {
+                title: `⚠️ Stock Alert: ${prodName} ${packName}`,
+                body: `Only ${rem} units remaining in stock!`,
+                url: "/inventory",
+                tag: `stock-low-auto`,
+                requireInteraction: true,
+              });
+            }
           } catch (e) {
             console.warn("Delivery push error:", e);
           }
@@ -489,6 +525,45 @@ export async function PATCH(
 
     if (updErr) {
       return NextResponse.json({ success: false, error: updErr.message }, { status: 400 });
+    }
+
+    if (newStatus === "confirmed") {
+      (async () => {
+        try {
+          const { data: custRow } = await auth.db
+            .from("customers")
+            .select("name, shop_name")
+            .eq("id", order.customer_id)
+            .maybeSingle();
+          const custName = custRow?.shop_name || custRow?.name || "Customer";
+          const { data: ordItems } = await auth.db
+            .from("order_items")
+            .select("quantity, unit_price, product_variants(name, products(name))")
+            .eq("order_id", orderId);
+
+          const itemsList = ordItems || [];
+          const orderTotal = itemsList.reduce(
+            (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
+            0
+          );
+          const itemsSummary = itemsList
+            .slice(0, 2)
+            .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
+            .join(", ") + (itemsList.length > 2 ? ` +${itemsList.length - 2} more` : "");
+
+          const { sendPushToAllDevices } = await import("@/lib/notifications/push");
+          const { formatINR } = await import("@/lib/formatting/currency");
+          await sendPushToAllDevices(auth.db, businessId, {
+            title: `📋 Order Confirmed: ${custName} (${formatINR(orderTotal)})`,
+            body: `${order.order_number} • ${itemsSummary} • Awaiting delivery`,
+            url: `/orders/${orderId}`,
+            tag: `order-confirmed-${orderId}`,
+            requireInteraction: true,
+          });
+        } catch (e) {
+          console.warn("Confirmed push error:", e);
+        }
+      })();
     }
 
     return NextResponse.json({ success: true, status: newStatus, order_id: orderId });

@@ -166,25 +166,38 @@ export function NotificationsPopover({
           });
         }
 
-        // 3. Fetch live orders
+        // 3. Fetch live orders with meaningful customer, items, and total details
         const { data: orders } = await supabase
           .from("orders")
-          .select("id, order_number, status, created_at, customers(name, shop_name)")
+          .select("id, order_number, status, created_at, customers(name, shop_name), order_items(quantity, unit_price, product_variants(name, products(name)))")
           .order("created_at", { ascending: false })
-          .limit(3);
+          .limit(4);
 
         if (orders) {
           orders.forEach((ord: any) => {
             const custName = ord.customers?.shop_name || ord.customers?.name || "Customer";
+            const ordItems = (ord.order_items as any[]) || [];
+            const total = ordItems.reduce(
+              (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
+              0
+            );
+            const itemsSummary = ordItems
+              .slice(0, 2)
+              .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
+              .join(", ") + (ordItems.length > 2 ? ` +${ordItems.length - 2} more` : "");
+
+            const isDelivered = ord.status === "delivered";
+            const isConfirmed = ord.status === "confirmed";
+
             items.push({
               id: `notif-ord-${ord.id}`,
               category: "orders",
-              type: "info",
-              title: `Order ${ord.order_number}`,
-              message: `Order for ${custName} status is ${ord.status}.`,
+              type: isDelivered ? "success" : isConfirmed ? "alert" : "info",
+              title: `${ord.order_number}: ${custName} (${formatINR(total)})`,
+              message: `${itemsSummary || "Order booked"} • Status: ${ord.status.toUpperCase()}`,
               time: formatRelativeTime(ord.created_at),
-              link: "/orders",
-              unread: ord.status === "confirmed",
+              link: `/orders/${ord.id}`,
+              unread: isConfirmed,
             });
           });
         }

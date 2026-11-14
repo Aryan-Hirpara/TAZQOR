@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { BottomNav } from "@/components/layout/BottomNav";
+import { RealtimeNotificationPoller } from "@/components/layout/RealtimeNotificationPoller";
 import AppLoading from "./loading";
 
 export default function AppLayout({
@@ -10,6 +11,9 @@ export default function AppLayout({
 }) {
   return (
     <div className="flex min-h-[100dvh] bg-transparent w-full print:block print:min-h-0 print:bg-white">
+      {/* Background Real-Time Alert Engine */}
+      <RealtimeNotificationPoller />
+
       {/* Desktop Persistent Left Floating Rail */}
       <Suspense fallback={<div className="hidden md:block w-[72px] h-screen sticky top-0 shrink-0" />}>
         <div className="print:hidden">
