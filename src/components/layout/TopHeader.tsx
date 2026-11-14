@@ -10,10 +10,12 @@ import {
   ChevronLeft,
   Search,
   Bell,
+  Mail,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MoreLauncherSheet } from "./MoreLauncherSheet";
 import { NotificationsPopover } from "./NotificationsPopover";
+import { MessagesPopover } from "./MessagesPopover";
 import { TazqorLogo } from "@/components/brand/TazqorLogo";
 import { createClient } from "@/lib/supabase/client";
 
@@ -39,6 +41,8 @@ export function TopHeader({
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [businessName, setBusinessName] = useState("Workspace");
 
   useEffect(() => {
@@ -53,6 +57,18 @@ export function TopHeader({
           setBusinessName(data.legal_name);
         }
       });
+
+    // Fetch initial unread mail count
+    fetch("/api/mail/inbox")
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && data && Array.isArray(data.messages)) {
+          const unread = data.messages.filter((m: any) => m.unread).length;
+          setUnreadMessagesCount(unread);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
@@ -182,27 +198,51 @@ export function TopHeader({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setLauncherOpen(true)}
-                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 cursor-pointer"
+                  onClick={() => {
+                    setLauncherOpen(true);
+                    setMessagesOpen(false);
+                    setNotificationsOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 cursor-pointer active:scale-95 transition-all"
                   aria-label="Search and quick jump"
+                  title="Search & Launcher"
                 >
                   <Search className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setNotificationsOpen(true)}
-                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer"
+                  onClick={() => {
+                    setMessagesOpen((prev) => !prev);
+                    setNotificationsOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
+                  aria-label="Mailbox and communications"
+                  title="Mailbox & Communications"
+                >
+                  <Mail className="w-4 h-4" />
+                  {unreadMessagesCount > 0 && (
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-neutral-900" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationsOpen((prev) => !prev);
+                    setMessagesOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
                   aria-label="Notifications"
+                  title="Live Store Alerts & Notifications"
                 >
                   <Bell className="w-4 h-4" />
                   {unreadNotifsCount > 0 && (
-                    <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-neutral-900" />
                   )}
                 </button>
               </div>
             </>
           ) : (
-            /* Mobile Sub-page: Round back button + Page title + Round grid button */
+            /* Mobile Sub-page: Round back button + Page title + Round action buttons */
             <>
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
@@ -225,14 +265,50 @@ export function TopHeader({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setLauncherOpen(true)}
-                className="w-9 h-9 rounded-full bg-black text-white dark:bg-[#D7FF00] dark:text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0"
-                aria-label="App Launcher"
-              >
-                <Grid3X3 className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessagesOpen((prev) => !prev);
+                    setNotificationsOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
+                  aria-label="Mailbox and communications"
+                  title="Mailbox & Communications"
+                >
+                  <Mail className="w-4 h-4" />
+                  {unreadMessagesCount > 0 && (
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-neutral-900" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationsOpen((prev) => !prev);
+                    setMessagesOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
+                  aria-label="Notifications"
+                  title="Live Store Alerts & Notifications"
+                >
+                  <Bell className="w-4 h-4" />
+                  {unreadNotifsCount > 0 && (
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-neutral-900" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLauncherOpen(true);
+                    setMessagesOpen(false);
+                    setNotificationsOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full bg-black text-white dark:bg-[#D7FF00] dark:text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0"
+                  aria-label="App Launcher"
+                >
+                  <Grid3X3 className="w-4 h-4" />
+                </button>
+              </div>
             </>
           )}
         </div>
@@ -242,6 +318,10 @@ export function TopHeader({
       <MoreLauncherSheet
         isOpen={launcherOpen}
         onClose={() => setLauncherOpen(false)}
+        onOpenMessages={() => {
+          setLauncherOpen(false);
+          setMessagesOpen(true);
+        }}
       />
 
       {/* Notifications Popover */}
@@ -249,6 +329,14 @@ export function TopHeader({
         isOpen={notificationsOpen}
         onClose={() => setNotificationsOpen(false)}
         onUnreadCountChange={(c) => setUnreadNotifsCount(c)}
+        anchorPosition="header"
+      />
+
+      {/* Messages / Mailbox Popover */}
+      <MessagesPopover
+        isOpen={messagesOpen}
+        onClose={() => setMessagesOpen(false)}
+        onUnreadCountChange={(c) => setUnreadMessagesCount(c)}
         anchorPosition="header"
       />
     </>

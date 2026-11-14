@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MoreLauncherSheet } from "./MoreLauncherSheet";
+import { MessagesPopover } from "./MessagesPopover";
 
 const PRIMARY_MOBILE_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -23,6 +24,7 @@ const PRIMARY_MOBILE_ITEMS = [
 export function BottomNav() {
   const pathname = usePathname();
   const [launcherOpen, setLauncherOpen] = useState(false);
+  const [messagesOpen, setMessagesOpen] = useState(false);
 
   const isMoreActive =
     launcherOpen ||
@@ -100,6 +102,17 @@ export function BottomNav() {
       <MoreLauncherSheet
         isOpen={launcherOpen}
         onClose={() => setLauncherOpen(false)}
+        onOpenMessages={() => {
+          setLauncherOpen(false);
+          setMessagesOpen(true);
+        }}
+      />
+
+      {/* Messages / Mailbox Popover */}
+      <MessagesPopover
+        isOpen={messagesOpen}
+        onClose={() => setMessagesOpen(false)}
+        anchorPosition="sidebar"
       />
     </>
   );

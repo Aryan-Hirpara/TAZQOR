@@ -261,10 +261,10 @@ export function MessagesPopover({
       {/* Popover Sheet */}
       <div
         className={cn(
-          "bg-white/95 dark:bg-neutral-900/95 backdrop-blur-2xl rounded-[28px] border border-white/80 dark:border-neutral-800 shadow-[0_20px_50px_rgba(0,0,0,0.18)] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 select-none z-50",
+          "bg-white/95 dark:bg-neutral-900/95 backdrop-blur-2xl rounded-[28px] border border-white/80 dark:border-neutral-800 shadow-[0_20px_50px_rgba(0,0,0,0.18)] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 z-50",
           containerClasses
         )}
-        style={{ height: "560px", maxHeight: "calc(100dvh - 100px)" }}
+        style={{ height: "min(560px, calc(100dvh - 90px))", maxHeight: "calc(100dvh - 90px)" }}
       >
         {/* Header */}
         <div className="p-4 pb-3 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between">

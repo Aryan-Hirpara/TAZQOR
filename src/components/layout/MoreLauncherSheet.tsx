@@ -28,6 +28,7 @@ import {
   LayoutDashboard,
   FileText,
   Sparkles,
+  Mail,
 } from "lucide-react";
 import { TazqorLogo } from "@/components/brand/TazqorLogo";
 import { cn } from "@/lib/utils";
@@ -35,9 +36,10 @@ import { cn } from "@/lib/utils";
 interface MoreLauncherSheetProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenMessages?: () => void;
 }
 
-export function MoreLauncherSheet({ isOpen, onClose }: MoreLauncherSheetProps) {
+export function MoreLauncherSheet({ isOpen, onClose, onOpenMessages }: MoreLauncherSheetProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [search, setSearch] = useState("");
@@ -95,8 +97,9 @@ export function MoreLauncherSheet({ isOpen, onClose }: MoreLauncherSheetProps) {
     { title: "Add Expense", icon: Receipt, href: "/expenses/new" },
   ];
 
-  const allModules = [
+  const allModules: { title: string; desc: string; icon: any; href: string; onClick?: () => void }[] = [
     { title: "Dashboard", desc: "Overview & stores pulse", icon: LayoutDashboard, href: "/dashboard" },
+    { title: "Business Mailbox", desc: "Gmail inbox & live messages", icon: Mail, href: "#mail", onClick: () => { onClose(); onOpenMessages?.(); } },
     { title: "Customers", desc: "Retail clients & credit", icon: Users, href: "/customers" },
     { title: "Orders", desc: "Dispatch & tracking", icon: ShoppingCart, href: "/orders" },
     { title: "Bills & Invoices", desc: "GST & cash invoices", icon: FileText, href: "/invoices" },
@@ -225,19 +228,9 @@ export function MoreLauncherSheet({ isOpen, onClose }: MoreLauncherSheetProps) {
             <div className="grid grid-cols-2 gap-2">
               {filteredModules.map((item) => {
                 const Icon = item.icon;
-                const isActive = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href));
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={onClose}
-                    className={cn(
-                      "flex flex-col p-3 rounded-2xl border transition-all text-left group",
-                      isActive
-                        ? "bg-black text-white border-black dark:bg-[#D7FF00] dark:text-black dark:border-[#D7FF00]"
-                        : "bg-white/70 dark:bg-neutral-800/40 border-neutral-200/70 dark:border-neutral-700/60 text-neutral-900 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                    )}
-                  >
+                const isActive = item.href !== "#mail" && (pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href)));
+                const content = (
+                  <>
                     <div className="flex items-center justify-between mb-1.5">
                       <div
                         className={cn(
@@ -264,6 +257,37 @@ export function MoreLauncherSheet({ isOpen, onClose }: MoreLauncherSheetProps) {
                     >
                       {item.desc}
                     </span>
+                  </>
+                );
+
+                const itemClasses = cn(
+                  "flex flex-col p-3 rounded-2xl border transition-all text-left group w-full cursor-pointer",
+                  isActive
+                    ? "bg-black text-white border-black dark:bg-[#D7FF00] dark:text-black dark:border-[#D7FF00]"
+                    : "bg-white/70 dark:bg-neutral-800/40 border-neutral-200/70 dark:border-neutral-700/60 text-neutral-900 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                );
+
+                if (item.onClick) {
+                  return (
+                    <button
+                      key={item.title}
+                      type="button"
+                      onClick={item.onClick}
+                      className={itemClasses}
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={onClose}
+                    className={itemClasses}
+                  >
+                    {content}
                   </Link>
                 );
               })}
