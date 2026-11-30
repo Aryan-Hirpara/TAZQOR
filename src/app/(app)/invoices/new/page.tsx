@@ -571,6 +571,22 @@ function NewInvoiceForm() {
                         </option>
                       ))}
                     </StyledSelect>
+                    {(() => {
+                      const sel = customerList.find((c) => c.id === customer);
+                      if (!sel) return null;
+                      return (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-black text-[#D7FF00] uppercase tracking-wide">
+                            {sel.type || "Customer"}
+                          </span>
+                          {sel.city && (
+                            <span className="text-[10px] text-neutral-500 font-light">
+                              📍 {sel.city}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="min-w-0">
