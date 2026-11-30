@@ -43,7 +43,7 @@
     "leaflet": "^1.9.4",
     "lucide-react": "^1.66.0",
     "mailparser": "^3.14.2",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "nodemailer": "^10.3.1",
     "papaparse": "^5.7.0",
     "react": "19.3.0",
