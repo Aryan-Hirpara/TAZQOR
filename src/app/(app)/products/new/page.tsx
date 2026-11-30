@@ -1207,7 +1207,7 @@ export default function NewProductPage() {
 
                           <div className="sm:col-span-3 min-w-0">
                             <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                              Cost Price / Pack (₹) *
+                              Total Cost / Pack (₹) *
                             </label>
                             <input
                               type="number"
@@ -1220,9 +1220,16 @@ export default function NewProductPage() {
                                   e.target.value === "" ? "" : Number(e.target.value);
                                 setPrePackedPackages(copy);
                               }}
-                              placeholder="e.g. 49.80"
+                              placeholder={
+                                pkg.capacity.trim()
+                                  ? `Total cost for ${pkg.capacity.trim()}`
+                                  : "e.g. 49.80 (full pack)"
+                              }
                               className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
                             />
+                            <p className="text-[10px] text-neutral-500 font-light mt-0.5">
+                              Whole pack cost (not per L/kg)
+                            </p>
                           </div>
 
                           <div className="sm:col-span-3 min-w-0">
@@ -1277,6 +1284,19 @@ export default function NewProductPage() {
                         Add the packages offered to Wholesalers, Retailers, and Resellers with automatic SKUs, cost prices, and selling prices
                       </p>
                     </div>
+                  </div>
+                </div>
+
+                {/* Important Package Pricing Rule Banner */}
+                <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200/80 flex items-start gap-2.5 text-xs text-sky-950 font-normal">
+                  <span className="text-base shrink-0">💡</span>
+                  <div>
+                    <span className="font-semibold text-sky-900 block mb-0.5">
+                      Total Package Pricing Rule (Whole Capacity, NOT per Liter / KG)
+                    </span>
+                    <span className="text-[11px] text-sky-800 leading-relaxed block">
+                      All cost and selling prices entered below are the <strong>TOTAL price for that whole package capacity</strong>. For example, if you enter a <strong>5 Liter package</strong>, enter the total cost of all 5 Liters and the total selling price of all 5 Liters (<strong>do NOT enter per-liter or per-kg rates</strong>).
+                    </span>
                   </div>
                 </div>
 
@@ -1362,7 +1382,7 @@ export default function NewProductPage() {
                       <div className="flex items-center gap-2">
                         <Building2 className="w-4 h-4 text-emerald-700 shrink-0" />
                         <span>
-                          Wholesaler Packages: Wholesalers always buy with packaging. All prices are WITH PACKAGING (WP).
+                          Wholesaler Packages: Wholesalers always buy with packaging. Enter the total cost &amp; selling price for the whole package (WITH PACKAGING).
                         </span>
                       </div>
                       <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-200 text-emerald-900 font-semibold shrink-0">
@@ -1406,12 +1426,12 @@ export default function NewProductPage() {
                                 onChange={(e) =>
                                   updateWholesalerRow(idx, { capacity: e.target.value })
                                 }
-                                placeholder="e.g. 1 Liter"
+                                placeholder="e.g. 5 Liters Can"
                                 className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
                               />
                             </div>
 
-                            <div className="sm:col-span-3 min-w-0">
+                            <div className="sm:col-span-2 min-w-0">
                               <div className="flex items-center justify-between mb-1">
                                 <label className="text-[11px] font-normal text-neutral-700">
                                   Variant SKU
@@ -1427,14 +1447,16 @@ export default function NewProductPage() {
                                     skuManual: true,
                                   })
                                 }
-                                placeholder="e.g. TQR-LL-WS-1L"
+                                placeholder="e.g. TQR-LL-WS-5LCAN"
                                 className="w-full h-10 px-3 text-xs font-mono bg-white rounded-xl border border-black/10 text-neutral-800"
                               />
                             </div>
 
-                            <div className="sm:col-span-2 min-w-0">
-                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Cost (With Pkg) ₹ *
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1 truncate">
+                                {pkg.capacity.trim()
+                                  ? `Total ${pkg.capacity.trim()} Cost (WP) ₹ *`
+                                  : "Total Pack Cost (WP) ₹ *"}
                               </label>
                               <input
                                 type="number"
@@ -1448,14 +1470,23 @@ export default function NewProductPage() {
                                       e.target.value === "" ? "" : Number(e.target.value),
                                   })
                                 }
-                                placeholder="e.g. 49.80"
+                                placeholder={
+                                  pkg.capacity.trim()
+                                    ? `Total cost for ${pkg.capacity.trim()}`
+                                    : "e.g. 240.00 (full 5L)"
+                                }
                                 className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
                               />
+                              <p className="text-[10px] text-neutral-500 font-light mt-0.5">
+                                Whole package cost (not per L/kg)
+                              </p>
                             </div>
 
                             <div className="sm:col-span-3 min-w-0">
-                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Selling (With Pkg) ₹ *
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1 truncate">
+                                {pkg.capacity.trim()
+                                  ? `Total ${pkg.capacity.trim()} Selling (WP) ₹ *`
+                                  : "Total Pack Selling (WP) ₹ *"}
                               </label>
                               <input
                                 type="number"
@@ -1469,9 +1500,16 @@ export default function NewProductPage() {
                                       e.target.value === "" ? "" : Number(e.target.value),
                                   })
                                 }
-                                placeholder="e.g. 58.00"
+                                placeholder={
+                                  pkg.capacity.trim()
+                                    ? `Total selling for ${pkg.capacity.trim()}`
+                                    : "e.g. 275.00 (full 5L)"
+                                }
                                 className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-emerald-300 text-emerald-950 font-bold"
                               />
+                              <p className="text-[10px] text-emerald-800 font-light mt-0.5">
+                                Whole package price (not per L/kg)
+                              </p>
                             </div>
 
                             <div className="sm:col-span-1 flex items-center justify-end pb-1">
@@ -1498,7 +1536,7 @@ export default function NewProductPage() {
                       <div className="flex items-center gap-2">
                         <Store className="w-4 h-4 text-amber-700 shrink-0" />
                         <span>
-                          Retailer Packages: Retailers buy without packaging (loose refills / own containers). All prices are WITHOUT PACKAGING (WOP).
+                          Retailer Packages: Retailers buy without packaging (loose refills / own containers). Enter the total cost &amp; selling price for the whole package (WITHOUT PACKAGING).
                         </span>
                       </div>
                       <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 font-semibold shrink-0">
@@ -1542,12 +1580,12 @@ export default function NewProductPage() {
                                 onChange={(e) =>
                                   updateRetailerRow(idx, { capacity: e.target.value })
                                 }
-                                placeholder="e.g. 1 Liter"
+                                placeholder="e.g. 5 Liters"
                                 className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
                               />
                             </div>
 
-                            <div className="sm:col-span-3 min-w-0">
+                            <div className="sm:col-span-2 min-w-0">
                               <div className="flex items-center justify-between mb-1">
                                 <label className="text-[11px] font-normal text-neutral-700">
                                   Variant SKU
@@ -1563,14 +1601,16 @@ export default function NewProductPage() {
                                     skuManual: true,
                                   })
                                 }
-                                placeholder="e.g. TQR-LL-RET-1L"
+                                placeholder="e.g. TQR-LL-RET-5L"
                                 className="w-full h-10 px-3 text-xs font-mono bg-white rounded-xl border border-black/10 text-neutral-800"
                               />
                             </div>
 
-                            <div className="sm:col-span-2 min-w-0">
-                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Cost (No Pkg) ₹ *
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1 truncate">
+                                {pkg.capacity.trim()
+                                  ? `Total ${pkg.capacity.trim()} Cost (WOP) ₹ *`
+                                  : "Total Pack Cost (WOP) ₹ *"}
                               </label>
                               <input
                                 type="number"
@@ -1584,14 +1624,23 @@ export default function NewProductPage() {
                                       e.target.value === "" ? "" : Number(e.target.value),
                                   })
                                 }
-                                placeholder="e.g. 46.80"
-                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
+                                placeholder={
+                                  pkg.capacity.trim()
+                                    ? `Total cost for ${pkg.capacity.trim()}`
+                                    : "e.g. 234.00 (full 5L)"
+                                }
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-medium"
                               />
+                              <p className="text-[10px] text-neutral-500 font-light mt-0.5">
+                                Whole package cost (not per L/kg)
+                              </p>
                             </div>
 
                             <div className="sm:col-span-3 min-w-0">
-                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Selling (No Pkg) ₹ *
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1 truncate">
+                                {pkg.capacity.trim()
+                                  ? `Total ${pkg.capacity.trim()} Selling (WOP) ₹ *`
+                                  : "Total Pack Selling (WOP) ₹ *"}
                               </label>
                               <input
                                 type="number"
@@ -1605,9 +1654,16 @@ export default function NewProductPage() {
                                       e.target.value === "" ? "" : Number(e.target.value),
                                   })
                                 }
-                                placeholder="e.g. 62.00"
+                                placeholder={
+                                  pkg.capacity.trim()
+                                    ? `Total selling for ${pkg.capacity.trim()}`
+                                    : "e.g. 310.00 (full 5L)"
+                                }
                                 className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-amber-300 text-amber-950 font-bold"
                               />
+                              <p className="text-[10px] text-amber-800 font-light mt-0.5">
+                                Whole package price (not per L/kg)
+                              </p>
                             </div>
 
                             <div className="sm:col-span-1 flex items-center justify-end pb-1">
@@ -1634,7 +1690,7 @@ export default function NewProductPage() {
                       <div className="flex items-center gap-2">
                         <Handshake className="w-4 h-4 text-indigo-700 shrink-0" />
                         <span>
-                          Reseller Packages: Resellers buy products without packaging. All prices are WITHOUT PACKAGING (WOP).
+                          Reseller Packages: Resellers buy products without packaging. Enter the total cost &amp; selling price for the whole package (WITHOUT PACKAGING).
                         </span>
                       </div>
                       <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-indigo-200 text-indigo-900 font-semibold shrink-0">
@@ -1678,12 +1734,12 @@ export default function NewProductPage() {
                                 onChange={(e) =>
                                   updateResellerRow(idx, { capacity: e.target.value })
                                 }
-                                placeholder="e.g. 1 Liter"
+                                placeholder="e.g. 5 Liters"
                                 className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
                               />
                             </div>
 
-                            <div className="sm:col-span-3 min-w-0">
+                            <div className="sm:col-span-2 min-w-0">
                               <div className="flex items-center justify-between mb-1">
                                 <label className="text-[11px] font-normal text-neutral-700">
                                   Variant SKU
@@ -1699,14 +1755,16 @@ export default function NewProductPage() {
                                     skuManual: true,
                                   })
                                 }
-                                placeholder="e.g. TQR-LL-RSL-1L"
+                                placeholder="e.g. TQR-LL-RSL-5L"
                                 className="w-full h-10 px-3 text-xs font-mono bg-white rounded-xl border border-black/10 text-neutral-800"
                               />
                             </div>
 
-                            <div className="sm:col-span-2 min-w-0">
-                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Cost (No Pkg) ₹ *
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1 truncate">
+                                {pkg.capacity.trim()
+                                  ? `Total ${pkg.capacity.trim()} Cost (WOP) ₹ *`
+                                  : "Total Pack Cost (WOP) ₹ *"}
                               </label>
                               <input
                                 type="number"
@@ -1720,14 +1778,23 @@ export default function NewProductPage() {
                                       e.target.value === "" ? "" : Number(e.target.value),
                                   })
                                 }
-                                placeholder="e.g. 46.80"
-                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
+                                placeholder={
+                                  pkg.capacity.trim()
+                                    ? `Total cost for ${pkg.capacity.trim()}`
+                                    : "e.g. 234.00 (full 5L)"
+                                }
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-medium"
                               />
+                              <p className="text-[10px] text-neutral-500 font-light mt-0.5">
+                                Whole package cost (not per L/kg)
+                              </p>
                             </div>
 
                             <div className="sm:col-span-3 min-w-0">
-                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Selling (No Pkg) ₹ *
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1 truncate">
+                                {pkg.capacity.trim()
+                                  ? `Total ${pkg.capacity.trim()} Selling (WOP) ₹ *`
+                                  : "Total Pack Selling (WOP) ₹ *"}
                               </label>
                               <input
                                 type="number"
@@ -1741,9 +1808,16 @@ export default function NewProductPage() {
                                       e.target.value === "" ? "" : Number(e.target.value),
                                   })
                                 }
-                                placeholder="e.g. 55.00"
+                                placeholder={
+                                  pkg.capacity.trim()
+                                    ? `Total selling for ${pkg.capacity.trim()}`
+                                    : "e.g. 280.00 (full 5L)"
+                                }
                                 className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-indigo-300 text-indigo-950 font-bold"
                               />
+                              <p className="text-[10px] text-indigo-800 font-light mt-0.5">
+                                Whole package price (not per L/kg)
+                              </p>
                             </div>
 
                             <div className="sm:col-span-1 flex items-center justify-end pb-1">

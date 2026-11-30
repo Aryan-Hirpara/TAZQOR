@@ -737,7 +737,7 @@ function NewInvoiceForm() {
 
                           <div className="sm:col-span-2 min-w-0">
                             <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                              Qty (Units)
+                              Qty (Packs)
                             </label>
                             <input
                               type="number"
@@ -755,7 +755,7 @@ function NewInvoiceForm() {
 
                           <div className="sm:col-span-2 min-w-0">
                             <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                              Price (₹)
+                              Price / Pack (₹)
                             </label>
                             <input
                               type="number"

@@ -992,7 +992,7 @@ export default function InventoryPage() {
 
               <div>
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
-                  Liquid per Pack (KG/L)
+                  Liquid per Pack (Liters)
                 </label>
                 <input
                   type="number"

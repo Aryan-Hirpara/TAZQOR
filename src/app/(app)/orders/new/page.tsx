@@ -377,7 +377,7 @@ export default function NewOrderPage() {
 
                         <div className="sm:col-span-2 min-w-0">
                           <label className="block text-[11px] font-light text-neutral-600 mb-1">
-                            Qty (Units)
+                            Qty (Packs)
                           </label>
                           <input
                             type="number"
@@ -395,7 +395,7 @@ export default function NewOrderPage() {
 
                         <div className="sm:col-span-2 min-w-0">
                           <label className="block text-[11px] font-light text-neutral-600 mb-1">
-                            Price (₹)
+                            Price / Pack (₹)
                           </label>
                           <input
                             type="number"
