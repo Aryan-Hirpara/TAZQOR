@@ -7,11 +7,9 @@ import {
   ArrowLeft,
   Boxes,
   Building2,
-  Calculator,
   Droplets,
   Handshake,
   Layers,
-  Lock,
   Package,
   Plus,
   Save,
@@ -30,33 +28,30 @@ import {
 import { encodeTierPricing } from "@/lib/products/tier-pricing";
 import { createProduct, getProducts } from "@/lib/services/products";
 import { createClient } from "@/lib/supabase/client";
-import {
-  buildBaseProductSku,
-  buildVariantSkusForProduct,
-} from "@/lib/identifiers/codes";
+import { buildBaseProductSku } from "@/lib/identifiers/codes";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 const MIN_COMBO_ITEMS = 2;
 const MAX_COMBO_ITEMS = 10;
-const QUICK_COMBO_COUNTS = [2, 3, 4, 5, 6] as const;
 
 type EntryMode = "single" | "combo";
 
-// Stage 1: Physical Package (What exists in workshop / shelf)
-interface PhysicalPackageRow {
-  pack_size: string;
+// Section 1: Physical Pre-Packed Stock on Hand
+interface PrePackedStockRow {
+  id: string;
+  capacity: string;
+  quantity: number | "";
+  cost_price: number | "";
+}
+
+// Section 2: Customer Category Package Row
+interface CategoryPackageRow {
+  id: string;
+  capacity: string;
   sku: string;
   skuManual?: boolean;
   cost_price: number | "";
-  ready_made_stock: number | ""; // Entered once here!
-  tax_rate: number;
-}
-
-// Stage 2: Customer Tier Pricing Matrix (Selling prices per customer tier)
-interface TierPricingEntry {
-  retail_price: number | "";
-  wholesale_price: number | "";
-  reseller_price: number | "";
+  selling_price: number | "";
 }
 
 interface CategoryOption {
@@ -83,6 +78,33 @@ interface ComboSlotSelection {
   quantity: number;
 }
 
+function cleanCapacitySlug(capacity: string): string {
+  const trimmed = capacity.trim().toUpperCase();
+  if (!trimmed) return "STD";
+  return trimmed
+    .replace(/\s*LITERS?|\s*LITRES?/g, "L")
+    .replace(/\s*MILLILITERS?|\s*MILLILITRES?|\s*ML/g, "ML")
+    .replace(/\s*KILOGRAMS?|\s*KGS?|\s*KG/g, "KG")
+    .replace(/\s*GRAMS?|\s*GM/g, "G")
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+function generateVariantSku(
+  baseSku: string,
+  tier: "WS" | "RET" | "RSL",
+  capacity: string
+): string {
+  const cleanBase = baseSku.trim().toUpperCase() || "TQR-PROD";
+  const slug = cleanCapacitySlug(capacity);
+  return `${cleanBase}-${tier}-${slug}`;
+}
+
+function isCapacityMatch(a: string, b: string): boolean {
+  const cleanA = cleanCapacitySlug(a);
+  const cleanB = cleanCapacitySlug(b);
+  return cleanA.length > 0 && cleanA === cleanB;
+}
+
 export default function NewProductPage() {
   const router = useRouter();
   const baseId = useId();
@@ -102,32 +124,28 @@ export default function NewProductPage() {
   });
   const [baseSkuManual, setBaseSkuManual] = useState(false);
 
-  // STAGE 1A: Bulk Chemical Liquid (Storage Tank) - Locked strictly to Liters (L)
+  // SECTION 1A: Bulk Chemical Liquid (Storage Tank) - Strictly Liters (L)
   const [hasBulkLiquid, setHasBulkLiquid] = useState(true);
   const [bulkLiquidLiters, setBulkLiquidLiters] = useState<number | "">("");
   const [bulkLiquidCostPerLiter, setBulkLiquidCostPerLiter] = useState<number | "">("");
-  const [includeBulkAsVariant, setIncludeBulkAsVariant] = useState(true);
-  const [looseRefillRetailPrice, setLooseRefillRetailPrice] = useState<number | "">("");
 
-  // STAGE 1B: Physical Packages (Finished packs on hand)
-  const [physicalPackages, setPhysicalPackages] = useState<PhysicalPackageRow[]>([
-    {
-      pack_size: "",
-      sku: "",
-      skuManual: false,
-      cost_price: "",
-      ready_made_stock: "",
-      tax_rate: 18,
-    },
+  // SECTION 1B: Pre-Packed Ready-Made Packages on Hand (Only already sealed)
+  const [prePackedPackages, setPrePackedPackages] = useState<PrePackedStockRow[]>([]);
+
+  // SECTION 2: Customer Categories Packaging & Offerings
+  const [activeCategoryTab, setActiveCategoryTab] = useState<"wholesaler" | "retailer" | "reseller">("wholesaler");
+
+  const [wholesalerPackages, setWholesalerPackages] = useState<CategoryPackageRow[]>([
+    { id: "ws-1", capacity: "", sku: "", skuManual: false, cost_price: "", selling_price: "" },
   ]);
 
-  // STAGE 2: Pricing Matrix per Package (keyed by index or pack_size)
-  const [tierPricingMap, setTierPricingMap] = useState<Record<number, TierPricingEntry>>({
-    0: { retail_price: "", wholesale_price: "", reseller_price: "" },
-  });
+  const [retailerPackages, setRetailerPackages] = useState<CategoryPackageRow[]>([
+    { id: "ret-1", capacity: "", sku: "", skuManual: false, cost_price: "", selling_price: "" },
+  ]);
 
-  // Active pricing tab in Stage 2
-  const [activePricingTab, setActivePricingTab] = useState<"wholesaler" | "retailer" | "reseller">("wholesaler");
+  const [resellerPackages, setResellerPackages] = useState<CategoryPackageRow[]>([
+    { id: "rsl-1", capacity: "", sku: "", skuManual: false, cost_price: "", selling_price: "" },
+  ]);
 
   // Combo mode state
   const [comboCount, setComboCount] = useState<number>(2);
@@ -232,16 +250,6 @@ export default function NewProductPage() {
     return map;
   }, [catalogVariants]);
 
-  const existingCatalogSkus = useMemo(
-    () =>
-      new Set(
-        catalogVariants
-          .map((v) => v.sku?.trim().toUpperCase())
-          .filter(Boolean)
-      ),
-    [catalogVariants]
-  );
-
   // Auto-generate standardized Base SKU (`TQR-[PROD]`)
   useEffect(() => {
     if (baseSkuManual) return;
@@ -251,36 +259,35 @@ export default function NewProductPage() {
     setForm((prev) => (prev.sku === nextBase ? prev : { ...prev, sku: nextBase }));
   }, [form.name, entryMode, baseSkuManual]);
 
-  // Auto-generate SKU for each physical package
-  const variantSignature = physicalPackages
-    .map((v) => `${v.pack_size}::${Boolean(v.skuManual)}`)
-    .join("|");
-
+  // Update auto-generated SKUs across categories when Base SKU changes
   useEffect(() => {
-    if (entryMode !== "single") return;
-    const suggested = buildVariantSkusForProduct({
-      productName: form.name.trim() || "Product",
-      isCombo: false,
-      variants: physicalPackages.map((v) => ({
-        pack_size: v.pack_size || "STD",
-        name: v.pack_size || "Standard",
-      })),
-      existingCatalogSkus,
-    });
+    if (entryMode !== "single" || !form.sku.trim()) return;
+    const baseSku = form.sku.trim();
 
-    setPhysicalPackages((prev) => {
-      let changed = false;
-      const next = prev.map((v, idx) => {
-        if (v.skuManual) return v;
-        const target =
-          form.name.trim() && v.pack_size.trim() ? suggested[idx] : "";
-        if (v.sku === target) return v;
-        changed = true;
-        return { ...v, sku: target };
-      });
-      return changed ? next : prev;
-    });
-  }, [entryMode, form.name, variantSignature, existingCatalogSkus]);
+    setWholesalerPackages((prev) =>
+      prev.map((item) =>
+        !item.skuManual && item.capacity.trim()
+          ? { ...item, sku: generateVariantSku(baseSku, "WS", item.capacity) }
+          : item
+      )
+    );
+
+    setRetailerPackages((prev) =>
+      prev.map((item) =>
+        !item.skuManual && item.capacity.trim()
+          ? { ...item, sku: generateVariantSku(baseSku, "RET", item.capacity) }
+          : item
+      )
+    );
+
+    setResellerPackages((prev) =>
+      prev.map((item) =>
+        !item.skuManual && item.capacity.trim()
+          ? { ...item, sku: generateVariantSku(baseSku, "RSL", item.capacity) }
+          : item
+      )
+    );
+  }, [form.sku, entryMode]);
 
   const handleModeChange = (nextMode: EntryMode) => {
     setEntryMode(nextMode);
@@ -346,60 +353,118 @@ export default function NewProductPage() {
     comboSlots.length === comboCount &&
     comboSlots.every((slot) => Boolean(slot.variantId) && slot.quantity >= 1);
 
-  // Add a new physical package row
-  const addPhysicalPackageRow = () => {
-    const newIdx = physicalPackages.length;
-    setPhysicalPackages([
-      ...physicalPackages,
+  // Section 1 Pre-Packed Handlers
+  const addPrePackedRow = () => {
+    setPrePackedPackages((prev) => [
+      ...prev,
       {
-        pack_size: "",
+        id: `pp-${Date.now()}-${prev.length}`,
+        capacity: "",
+        quantity: "",
+        cost_price: "",
+      },
+    ]);
+  };
+
+  const removePrePackedRow = (idx: number) => {
+    setPrePackedPackages((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  // Section 2 Category Handlers
+  const addWholesalerRow = () => {
+    setWholesalerPackages((prev) => [
+      ...prev,
+      {
+        id: `ws-${Date.now()}-${prev.length}`,
+        capacity: "",
         sku: "",
         skuManual: false,
         cost_price: "",
-        ready_made_stock: "",
-        tax_rate: 18,
+        selling_price: "",
       },
     ]);
-    setTierPricingMap((prev) => ({
-      ...prev,
-      [newIdx]: { retail_price: "", wholesale_price: "", reseller_price: "" },
-    }));
   };
 
-  const removePhysicalPackageRow = (idx: number) => {
-    if (physicalPackages.length <= 1) {
-      toast.error("At least one physical package format is required.");
-      return;
-    }
-    setPhysicalPackages(physicalPackages.filter((_, i) => i !== idx));
-
-    // Shift pricing map keys
-    const newMap: Record<number, TierPricingEntry> = {};
-    let cursor = 0;
-    for (let i = 0; i < physicalPackages.length; i++) {
-      if (i === idx) continue;
-      newMap[cursor] = tierPricingMap[i] || {
-        retail_price: "",
-        wholesale_price: "",
-        reseller_price: "",
-      };
-      cursor++;
-    }
-    setTierPricingMap(newMap);
+  const removeWholesalerRow = (idx: number) => {
+    setWholesalerPackages((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const updateTierPrice = (
-    pkgIdx: number,
-    field: "retail_price" | "wholesale_price" | "reseller_price",
-    value: number | ""
-  ) => {
-    setTierPricingMap((prev) => ({
+  const updateWholesalerRow = (idx: number, patch: Partial<CategoryPackageRow>) => {
+    setWholesalerPackages((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[idx], ...patch };
+      if (patch.capacity !== undefined && !item.skuManual) {
+        item.sku = patch.capacity.trim()
+          ? generateVariantSku(form.sku, "WS", patch.capacity)
+          : "";
+      }
+      copy[idx] = item;
+      return copy;
+    });
+  };
+
+  const addRetailerRow = () => {
+    setRetailerPackages((prev) => [
       ...prev,
-      [pkgIdx]: {
-        ...(prev[pkgIdx] || { retail_price: "", wholesale_price: "", reseller_price: "" }),
-        [field]: value,
+      {
+        id: `ret-${Date.now()}-${prev.length}`,
+        capacity: "",
+        sku: "",
+        skuManual: false,
+        cost_price: "",
+        selling_price: "",
       },
-    }));
+    ]);
+  };
+
+  const removeRetailerRow = (idx: number) => {
+    setRetailerPackages((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const updateRetailerRow = (idx: number, patch: Partial<CategoryPackageRow>) => {
+    setRetailerPackages((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[idx], ...patch };
+      if (patch.capacity !== undefined && !item.skuManual) {
+        item.sku = patch.capacity.trim()
+          ? generateVariantSku(form.sku, "RET", patch.capacity)
+          : "";
+      }
+      copy[idx] = item;
+      return copy;
+    });
+  };
+
+  const addResellerRow = () => {
+    setResellerPackages((prev) => [
+      ...prev,
+      {
+        id: `rsl-${Date.now()}-${prev.length}`,
+        capacity: "",
+        sku: "",
+        skuManual: false,
+        cost_price: "",
+        selling_price: "",
+      },
+    ]);
+  };
+
+  const removeResellerRow = (idx: number) => {
+    setResellerPackages((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const updateResellerRow = (idx: number, patch: Partial<CategoryPackageRow>) => {
+    setResellerPackages((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[idx], ...patch };
+      if (patch.capacity !== undefined && !item.skuManual) {
+        item.sku = patch.capacity.trim()
+          ? generateVariantSku(form.sku, "RSL", patch.capacity)
+          : "";
+      }
+      copy[idx] = item;
+      return copy;
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -457,14 +522,27 @@ export default function NewProductPage() {
       return;
     }
 
-    // Single Product Validation
-    const activePackages = physicalPackages.filter((p) => p.pack_size.trim().length > 0);
-    if (activePackages.length === 0 && (!hasBulkLiquid || !bulkLiquidLiters)) {
-      toast.error("Please add at least one physical package or enter bulk liquid quantity.");
+    // Single Product Validation:
+    const activePrePacked = prePackedPackages.filter((p) => p.capacity.trim().length > 0);
+    const activeWholesale = wholesalerPackages.filter((p) => p.capacity.trim().length > 0);
+    const activeRetail = retailerPackages.filter((p) => p.capacity.trim().length > 0);
+    const activeReseller = resellerPackages.filter((p) => p.capacity.trim().length > 0);
+
+    const hasAnySection2Packages =
+      activeWholesale.length > 0 || activeRetail.length > 0 || activeReseller.length > 0;
+
+    if (
+      !hasAnySection2Packages &&
+      (!hasBulkLiquid || !bulkLiquidLiters) &&
+      activePrePacked.length === 0
+    ) {
+      toast.error(
+        "Please enter bulk liquid quantity or add package offerings under Wholesaler, Retailer, or Reseller."
+      );
       return;
     }
 
-    // Prepare Variants Array for API
+    // Assemble Variants to Save
     const finalVariants: Array<{
       pack_size: string;
       name: string;
@@ -480,11 +558,10 @@ export default function NewProductPage() {
       { wholesale_price?: number; reseller_price?: number; retail_price?: number }
     > = {};
 
-    // 1. If bulk liquid is configured and included as a variant
-    if (hasBulkLiquid && (bulkLiquidLiters !== "" || bulkLiquidCostPerLiter !== "") && includeBulkAsVariant) {
+    // 1. Bulk chemical liquid variant (if present)
+    if (hasBulkLiquid && (bulkLiquidLiters !== "" || bulkLiquidCostPerLiter !== "")) {
       const bulkSku = `${form.sku.trim()}-BULK-LOOSE`;
       const bulkCost = Number(bulkLiquidCostPerLiter) || 0;
-      const bulkSell = Number(looseRefillRetailPrice) || bulkCost;
       const bulkStock = Math.max(0, Number(bulkLiquidLiters) || 0);
 
       finalVariants.push({
@@ -492,52 +569,153 @@ export default function NewProductPage() {
         name: "Loose Refill (Bulk Liquid)",
         sku: bulkSku,
         cost_price: bulkCost,
-        selling_price: bulkSell,
+        selling_price: bulkCost,
         tax_rate: 18,
         opening_stock: bulkStock,
       });
 
       tierPricingRecords[bulkSku] = {
-        retail_price: bulkSell,
+        retail_price: bulkCost,
         wholesale_price: bulkCost,
       };
       tierPricingRecords["Loose Refill (L)"] = tierPricingRecords[bulkSku];
     }
 
-    // 2. Add physical packages
-    for (let i = 0; i < physicalPackages.length; i++) {
-      const pkg = physicalPackages[i];
-      if (!pkg.pack_size.trim()) continue;
+    // 2. Track which pre-packed items have been matched to assign opening stock
+    const usedPrePackedIndices = new Set<number>();
 
-      const pricing = tierPricingMap[i] || { retail_price: "", wholesale_price: "", reseller_price: "" };
-      const costPrice = Number(pkg.cost_price) || 0;
-      // Default selling price is Retail Price, fallback to Wholesale Price or Cost
-      const retailPrice = pricing.retail_price !== "" ? Number(pricing.retail_price) : 0;
-      const wholesalePrice = pricing.wholesale_price !== "" ? Number(pricing.wholesale_price) : undefined;
-      const resellerPrice = pricing.reseller_price !== "" ? Number(pricing.reseller_price) : undefined;
-      const finalSellingPrice = retailPrice > 0 ? retailPrice : (wholesalePrice ?? costPrice);
-      const readyMadeStock = Math.max(0, Number(pkg.ready_made_stock) || 0);
+    // 3. Wholesaler Packages
+    for (const pkg of activeWholesale) {
+      const cost = Number(pkg.cost_price) || 0;
+      const sell = Number(pkg.selling_price) || 0;
+      const sku =
+        pkg.sku.trim() || generateVariantSku(form.sku.trim(), "WS", pkg.capacity);
+
+      // Match against pre-packed stock on hand from Section 1
+      let openingStock = 0;
+      for (let i = 0; i < prePackedPackages.length; i++) {
+        if (!usedPrePackedIndices.has(i) && isCapacityMatch(prePackedPackages[i].capacity, pkg.capacity)) {
+          openingStock = Math.max(0, Number(prePackedPackages[i].quantity) || 0);
+          usedPrePackedIndices.add(i);
+          break;
+        }
+      }
 
       finalVariants.push({
-        pack_size: pkg.pack_size.trim(),
-        name: pkg.pack_size.trim(),
-        sku: pkg.sku.trim(),
-        cost_price: costPrice,
-        selling_price: finalSellingPrice,
-        tax_rate: Number(pkg.tax_rate) || 18,
-        opening_stock: readyMadeStock, // Logged once directly into inventory!
+        pack_size: pkg.capacity.trim(),
+        name: `${pkg.capacity.trim()} (Wholesale WP)`,
+        sku,
+        cost_price: cost,
+        selling_price: sell,
+        tax_rate: 18,
+        opening_stock: openingStock,
       });
 
-      tierPricingRecords[pkg.sku.trim()] = {
-        retail_price: retailPrice > 0 ? retailPrice : undefined,
-        wholesale_price: wholesalePrice,
-        reseller_price: resellerPrice,
+      tierPricingRecords[sku] = {
+        wholesale_price: sell,
       };
-      tierPricingRecords[pkg.pack_size.trim()] = tierPricingRecords[pkg.sku.trim()];
+      tierPricingRecords[pkg.capacity.trim()] = {
+        ...(tierPricingRecords[pkg.capacity.trim()] || {}),
+        wholesale_price: sell,
+      };
+    }
+
+    // 4. Retailer Packages
+    for (const pkg of activeRetail) {
+      const cost = Number(pkg.cost_price) || 0;
+      const sell = Number(pkg.selling_price) || 0;
+      const sku =
+        pkg.sku.trim() || generateVariantSku(form.sku.trim(), "RET", pkg.capacity);
+
+      // Match against remaining pre-packed stock on hand from Section 1
+      let openingStock = 0;
+      for (let i = 0; i < prePackedPackages.length; i++) {
+        if (!usedPrePackedIndices.has(i) && isCapacityMatch(prePackedPackages[i].capacity, pkg.capacity)) {
+          openingStock = Math.max(0, Number(prePackedPackages[i].quantity) || 0);
+          usedPrePackedIndices.add(i);
+          break;
+        }
+      }
+
+      finalVariants.push({
+        pack_size: pkg.capacity.trim(),
+        name: `${pkg.capacity.trim()} (Retail WOP)`,
+        sku,
+        cost_price: cost,
+        selling_price: sell,
+        tax_rate: 18,
+        opening_stock: openingStock,
+      });
+
+      tierPricingRecords[sku] = {
+        retail_price: sell,
+      };
+      tierPricingRecords[pkg.capacity.trim()] = {
+        ...(tierPricingRecords[pkg.capacity.trim()] || {}),
+        retail_price: sell,
+      };
+    }
+
+    // 5. Reseller Packages
+    for (const pkg of activeReseller) {
+      const cost = Number(pkg.cost_price) || 0;
+      const sell = Number(pkg.selling_price) || 0;
+      const sku =
+        pkg.sku.trim() || generateVariantSku(form.sku.trim(), "RSL", pkg.capacity);
+
+      // Match against remaining pre-packed stock on hand from Section 1
+      let openingStock = 0;
+      for (let i = 0; i < prePackedPackages.length; i++) {
+        if (!usedPrePackedIndices.has(i) && isCapacityMatch(prePackedPackages[i].capacity, pkg.capacity)) {
+          openingStock = Math.max(0, Number(prePackedPackages[i].quantity) || 0);
+          usedPrePackedIndices.add(i);
+          break;
+        }
+      }
+
+      finalVariants.push({
+        pack_size: pkg.capacity.trim(),
+        name: `${pkg.capacity.trim()} (Reseller WOP)`,
+        sku,
+        cost_price: cost,
+        selling_price: sell,
+        tax_rate: 18,
+        opening_stock: openingStock,
+      });
+
+      tierPricingRecords[sku] = {
+        reseller_price: sell,
+      };
+      tierPricingRecords[pkg.capacity.trim()] = {
+        ...(tierPricingRecords[pkg.capacity.trim()] || {}),
+        reseller_price: sell,
+      };
+    }
+
+    // 6. Any unmatched Pre-Packed stock from Section 1 (ensure stock is never lost)
+    for (let i = 0; i < prePackedPackages.length; i++) {
+      if (!usedPrePackedIndices.has(i)) {
+        const pp = prePackedPackages[i];
+        if (!pp.capacity.trim()) continue;
+        const ppQty = Math.max(0, Number(pp.quantity) || 0);
+        if (ppQty <= 0) continue;
+        const ppCost = Number(pp.cost_price) || 0;
+        const ppSku = `${form.sku.trim()}-STK-${cleanCapacitySlug(pp.capacity)}`;
+
+        finalVariants.push({
+          pack_size: pp.capacity.trim(),
+          name: `${pp.capacity.trim()} (Pre-Packed Stock)`,
+          sku: ppSku,
+          cost_price: ppCost,
+          selling_price: ppCost,
+          tax_rate: 18,
+          opening_stock: ppQty,
+        });
+      }
     }
 
     if (finalVariants.length === 0) {
-      toast.error("Please add at least one valid package size with a name.");
+      toast.error("Please add at least one valid package size or enter bulk liquid quantity.");
       return;
     }
 
@@ -547,7 +725,6 @@ export default function NewProductPage() {
         ? {
             quantity_liters: Number(bulkLiquidLiters) || 0,
             cost_per_liter: Number(bulkLiquidCostPerLiter) || 0,
-            retail_selling_price: Number(looseRefillRetailPrice) || 0,
           }
         : undefined,
     });
@@ -630,7 +807,7 @@ export default function NewProductPage() {
                     entryMode === "single" ? "text-neutral-300" : "text-neutral-500"
                   }`}
                 >
-                  Bulk chemical tank, ready-made packs &amp; tier pricing
+                  Bulk chemical tank, ready-made packs &amp; tier packaging
                 </p>
               </div>
             </label>
@@ -802,11 +979,35 @@ export default function NewProductPage() {
           </div>
 
           {entryMode === "combo" ? (
-            /* Combo Mode preserved */
+            /* Combo Mode */
             <div className="bg-white/55 backdrop-blur-xl rounded-[28px] p-6 sm:p-8 border border-white/65 shadow-none space-y-5">
-              <h2 className="text-base font-normal text-neutral-900">
-                Combo Items Selection
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/40">
+                <div>
+                  <h2 className="text-base font-normal text-neutral-900">
+                    Combo Items Selection
+                  </h2>
+                  <p className="text-xs text-neutral-500 font-light">
+                    Select 2 to 10 products bundled into this combo pack
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 bg-white/70 rounded-full p-1 border border-black/10">
+                  {[2, 3, 4, 5, 6].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => handleComboCountChange(count)}
+                      className={`px-2.5 py-1 text-xs rounded-full transition-colors cursor-pointer ${
+                        comboCount === count
+                          ? "bg-black text-white font-medium shadow-sm"
+                          : "text-neutral-600 hover:text-black"
+                      }`}
+                    >
+                      {count} items
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-3">
                 {comboSlots.map((slot, idx) => (
                   <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
@@ -840,6 +1041,7 @@ export default function NewProductPage() {
                   </div>
                 ))}
               </div>
+
               <div className="pt-2">
                 <label className="block text-xs font-normal text-neutral-700 mb-1">
                   Combo Selling Price (₹) *
@@ -859,7 +1061,7 @@ export default function NewProductPage() {
             </div>
           ) : (
             <>
-              {/* STAGE 1: Physical Inventory & Production Cost */}
+              {/* SECTION 1: Physical Inventory on Hand */}
               <div className="bg-white/55 backdrop-blur-xl rounded-[28px] p-6 sm:p-8 border border-white/65 shadow-none space-y-6">
                 <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/40">
                   <div className="flex items-center gap-2">
@@ -868,10 +1070,10 @@ export default function NewProductPage() {
                     </span>
                     <div>
                       <h2 className="text-base font-normal text-neutral-900">
-                        Physical Assets &amp; Manufacturing Cost
+                        Section 1: Initial Physical Inventory on Hand
                       </h2>
                       <p className="text-xs text-neutral-500 font-light">
-                        Record raw chemical liquid in your tank and ready-made packages on hand
+                        Record raw chemical liquid in your tank and ready-made packages already packed
                       </p>
                     </div>
                   </div>
@@ -892,7 +1094,9 @@ export default function NewProductPage() {
                         onChange={(e) => setHasBulkLiquid(e.target.checked)}
                         className="rounded accent-sky-600 w-3.5 h-3.5 cursor-pointer"
                       />
-                      <span className="text-[11px] font-medium text-sky-900">I have bulk chemical liquid</span>
+                      <span className="text-[11px] font-medium text-sky-900">
+                        I have bulk chemical liquid
+                      </span>
                     </label>
                   </div>
 
@@ -914,20 +1118,20 @@ export default function NewProductPage() {
                               )
                             }
                             placeholder="e.g. 90"
-                            className="w-full h-10 pl-3 pr-10 text-xs bg-white rounded-xl border border-sky-200 text-neutral-900 font-semibold"
+                            className="w-full h-10 pl-3 pr-16 text-xs bg-white rounded-xl border border-sky-200 text-neutral-900 font-semibold"
                           />
-                          <span className="absolute right-3 top-2.5 text-xs text-neutral-500 font-medium">
+                          <span className="absolute right-3 top-2.5 text-xs text-sky-700 font-medium">
                             Liters
                           </span>
                         </div>
                         <p className="text-[10px] text-sky-800 font-light mt-1">
-                          Measured strictly in Liters (L). No KG.
+                          Measured strictly in Liters (L). No KG option.
                         </p>
                       </div>
 
                       <div className="min-w-0">
                         <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                          Chemical Liquid Cost / Liter (₹)
+                          Liquid Cost / Liter (₹)
                         </label>
                         <input
                           type="number"
@@ -943,116 +1147,122 @@ export default function NewProductPage() {
                           className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-sky-200 text-neutral-900"
                         />
                         <p className="text-[10px] text-sky-800 font-light mt-1">
-                          Raw liquid cost without packaging material.
+                          Cost price of chemical liquid only. No selling price here.
                         </p>
                       </div>
                     </div>
                   )}
                 </div>
 
-                {/* Part B: Physical Ready-Made Packages Table */}
+                {/* Part B: Pre-Packed Ready-Made Packages on Hand */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs font-semibold text-neutral-800">
-                        Ready-Made Physical Packages
+                        Pre-Packed Ready Stock on Hand (Already Sealed)
                       </h3>
                       <p className="text-[11px] text-neutral-500 font-light">
-                        Enter each packet size, manufacturing cost, and ready stock. Initial stock is entered only here.
+                        Only enter packages that you have already packed and sealed (e.g. 10 pouches of 1 Liter). If none are packed yet, leave empty.
                       </p>
                     </div>
 
                     <button
                       type="button"
-                      onClick={addPhysicalPackageRow}
+                      onClick={addPrePackedRow}
                       className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-black text-white text-xs font-normal hover:bg-neutral-800 transition-all cursor-pointer shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>+ Add Physical Package</span>
+                      <span>+ Add Pre-Packed Stock</span>
                     </button>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {physicalPackages.map((pkg, idx) => (
-                      <div
-                        key={idx}
-                        className="p-3.5 rounded-2xl bg-white/80 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
-                      >
-                        <div className="sm:col-span-4 min-w-0">
-                          <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                            Package Format / Size *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={pkg.pack_size}
-                            onChange={(e) => {
-                              const copy = [...physicalPackages];
-                              copy[idx].pack_size = e.target.value;
-                              setPhysicalPackages(copy);
-                            }}
-                            placeholder="e.g. 1 Liter Pouch"
-                            className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-medium"
-                          />
-                        </div>
+                  {prePackedPackages.length === 0 ? (
+                    <div className="p-4 rounded-2xl border border-dashed border-black/15 text-center text-xs text-neutral-500 bg-black/[0.01]">
+                      No pre-packed packages added yet. If you have finished pouches or bottles ready on your shelf, click &quot;+ Add Pre-Packed Stock&quot;.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {prePackedPackages.map((pkg, idx) => (
+                        <div
+                          key={pkg.id || idx}
+                          className="p-3.5 rounded-2xl bg-white/80 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+                        >
+                          <div className="sm:col-span-4 min-w-0">
+                            <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                              Package Capacity / Size *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={pkg.capacity}
+                              onChange={(e) => {
+                                const copy = [...prePackedPackages];
+                                copy[idx].capacity = e.target.value;
+                                setPrePackedPackages(copy);
+                              }}
+                              placeholder="e.g. 1 Liter Pouch"
+                              className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-medium"
+                            />
+                          </div>
 
-                        <div className="sm:col-span-3 min-w-0">
-                          <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                            Production Cost (₹) *
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={pkg.cost_price}
-                            onChange={(e) => {
-                              const copy = [...physicalPackages];
-                              copy[idx].cost_price =
-                                e.target.value === "" ? "" : Number(e.target.value);
-                              setPhysicalPackages(copy);
-                            }}
-                            placeholder="e.g. 49.80"
-                            className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
-                          />
-                        </div>
+                          <div className="sm:col-span-3 min-w-0">
+                            <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                              Cost Price / Pack (₹) *
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={pkg.cost_price}
+                              onChange={(e) => {
+                                const copy = [...prePackedPackages];
+                                copy[idx].cost_price =
+                                  e.target.value === "" ? "" : Number(e.target.value);
+                                setPrePackedPackages(copy);
+                              }}
+                              placeholder="e.g. 49.80"
+                              className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
+                            />
+                          </div>
 
-                        <div className="sm:col-span-3 min-w-0">
-                          <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                            Ready-Made Stock (Units)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={pkg.ready_made_stock}
-                            onChange={(e) => {
-                              const copy = [...physicalPackages];
-                              copy[idx].ready_made_stock =
-                                e.target.value === "" ? "" : Number(e.target.value);
-                              setPhysicalPackages(copy);
-                            }}
-                            placeholder="e.g. 10 (or 0)"
-                            className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
-                          />
-                        </div>
+                          <div className="sm:col-span-3 min-w-0">
+                            <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                              Quantity on Hand (Units) *
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={pkg.quantity}
+                              onChange={(e) => {
+                                const copy = [...prePackedPackages];
+                                copy[idx].quantity =
+                                  e.target.value === "" ? "" : Number(e.target.value);
+                                setPrePackedPackages(copy);
+                              }}
+                              placeholder="e.g. 10"
+                              className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
+                            />
+                          </div>
 
-                        <div className="sm:col-span-2 flex items-center justify-end pb-1">
-                          <button
-                            type="button"
-                            onClick={() => removePhysicalPackageRow(idx)}
-                            className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
-                            title="Remove package"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="sm:col-span-2 flex items-center justify-end pb-1">
+                            <button
+                              type="button"
+                              onClick={() => removePrePackedRow(idx)}
+                              className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                              title="Remove pre-packed package"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* STAGE 2: Customer Category Pricing Matrix */}
+              {/* SECTION 2: Customer Categories Packaging & Pricing Offerings */}
               <div className="bg-white/55 backdrop-blur-xl rounded-[28px] p-6 sm:p-8 border border-white/65 shadow-none space-y-5">
                 <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/40">
                   <div className="flex items-center gap-2">
@@ -1061,276 +1271,495 @@ export default function NewProductPage() {
                     </span>
                     <div>
                       <h2 className="text-base font-normal text-neutral-900">
-                        Customer Category Pricing Matrix
+                        Section 2: Customer Categories Packaging &amp; Offerings
                       </h2>
                       <p className="text-xs text-neutral-500 font-light">
-                        Set your selling prices for Wholesalers, Retailers, and Resellers. Stock is not re-entered.
+                        Add the packages offered to Wholesalers, Retailers, and Resellers with automatic SKUs, cost prices, and selling prices
                       </p>
                     </div>
                   </div>
                 </div>
 
-                {/* Tier Switcher Pills */}
+                {/* Category Switcher Tabs */}
                 <div className="flex flex-wrap items-center gap-2 p-1.5 bg-black/[0.04] rounded-2xl">
                   <button
                     type="button"
-                    onClick={() => setActivePricingTab("wholesaler")}
+                    onClick={() => setActiveCategoryTab("wholesaler")}
                     className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                      activePricingTab === "wholesaler"
+                      activeCategoryTab === "wholesaler"
                         ? "bg-black text-white shadow-sm"
                         : "text-neutral-700 hover:text-black hover:bg-white/60"
                     }`}
                   >
                     <Building2 className="w-3.5 h-3.5" />
-                    <span>Wholesaler Pricing</span>
+                    <span>Wholesaler Packages</span>
+                    {wholesalerPackages.filter((p) => p.capacity.trim()).length > 0 && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+                          activeCategoryTab === "wholesaler"
+                            ? "bg-white/20 text-white"
+                            : "bg-black/10 text-neutral-800"
+                        }`}
+                      >
+                        {wholesalerPackages.filter((p) => p.capacity.trim()).length}
+                      </span>
+                    )}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setActivePricingTab("retailer")}
+                    onClick={() => setActiveCategoryTab("retailer")}
                     className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                      activePricingTab === "retailer"
+                      activeCategoryTab === "retailer"
                         ? "bg-black text-white shadow-sm"
                         : "text-neutral-700 hover:text-black hover:bg-white/60"
                     }`}
                   >
                     <Store className="w-3.5 h-3.5" />
-                    <span>Retailer Pricing</span>
+                    <span>Retailer Packages</span>
+                    {retailerPackages.filter((p) => p.capacity.trim()).length > 0 && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+                          activeCategoryTab === "retailer"
+                            ? "bg-white/20 text-white"
+                            : "bg-black/10 text-neutral-800"
+                        }`}
+                      >
+                        {retailerPackages.filter((p) => p.capacity.trim()).length}
+                      </span>
+                    )}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setActivePricingTab("reseller")}
+                    onClick={() => setActiveCategoryTab("reseller")}
                     className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                      activePricingTab === "reseller"
+                      activeCategoryTab === "reseller"
                         ? "bg-black text-white shadow-sm"
                         : "text-neutral-700 hover:text-black hover:bg-white/60"
                     }`}
                   >
                     <Handshake className="w-3.5 h-3.5" />
-                    <span>Reseller Pricing</span>
+                    <span>Reseller Packages</span>
+                    {resellerPackages.filter((p) => p.capacity.trim()).length > 0 && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+                          activeCategoryTab === "reseller"
+                            ? "bg-white/20 text-white"
+                            : "bg-black/10 text-neutral-800"
+                        }`}
+                      >
+                        {resellerPackages.filter((p) => p.capacity.trim()).length}
+                      </span>
+                    )}
                   </button>
                 </div>
 
-                {/* Tab 1: Wholesaler Pricing */}
-                {activePricingTab === "wholesaler" && (
-                  <div className="space-y-3">
+                {/* TAB 1: WHOLESALER */}
+                {activeCategoryTab === "wholesaler" && (
+                  <div className="space-y-4">
                     <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/70 flex items-center justify-between text-xs text-emerald-950 font-medium">
                       <div className="flex items-center gap-2">
                         <Building2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span>Wholesaler Pricing: Wholesalers always buy With Packaging included.</span>
+                        <span>
+                          Wholesaler Packages: Wholesalers always buy with packaging. All prices are WITH PACKAGING (WP).
+                        </span>
                       </div>
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-200 text-emerald-900 font-semibold">
-                        With Packaging
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-200 text-emerald-900 font-semibold shrink-0">
+                        With Packaging (WP)
                       </span>
                     </div>
 
-                    <div className="space-y-2">
-                      {physicalPackages.map((pkg, idx) => {
-                        const pricing = tierPricingMap[idx] || {
-                          retail_price: "",
-                          wholesale_price: "",
-                          reseller_price: "",
-                        };
-                        return (
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-neutral-800">
+                        Wholesale Package Offerings
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={addWholesalerRow}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-700 text-white text-xs font-normal hover:bg-emerald-800 transition-all cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add Wholesaler Package</span>
+                      </button>
+                    </div>
+
+                    {wholesalerPackages.length === 0 ? (
+                      <div className="p-6 rounded-2xl border border-dashed border-emerald-200 text-center text-xs text-neutral-500 bg-emerald-50/20">
+                        No wholesaler packages added. Click &quot;+ Add Wholesaler Package&quot; to define package sizes sold to wholesalers (e.g. 1L, 2L, 5L Can).
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {wholesalerPackages.map((pkg, idx) => (
                           <div
-                            key={idx}
-                            className="p-3.5 rounded-2xl bg-white/80 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                            key={pkg.id || idx}
+                            className="p-4 rounded-2xl bg-white/85 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
                           >
-                            <div className="sm:col-span-4 min-w-0">
-                              <span className="text-xs font-medium text-neutral-900 block truncate">
-                                {pkg.pack_size || `Package #${idx + 1}`}
-                              </span>
-                              <span className="text-[11px] text-neutral-500 font-light">
-                                Production Cost: ₹{pkg.cost_price || 0}
-                              </span>
-                            </div>
-
-                            <div className="sm:col-span-4 min-w-0">
-                              <span className="text-[11px] text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                                ✓ Cost Includes Packaging
-                              </span>
-                            </div>
-
-                            <div className="sm:col-span-4 min-w-0">
+                            <div className="sm:col-span-3 min-w-0">
                               <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Wholesale Selling Price (₹) *
+                                Packet Capacity / Size *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={pkg.capacity}
+                                onChange={(e) =>
+                                  updateWholesalerRow(idx, { capacity: e.target.value })
+                                }
+                                placeholder="e.g. 1 Liter"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-3 min-w-0">
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="text-[11px] font-normal text-neutral-700">
+                                  Variant SKU
+                                </label>
+                                <span className="text-[10px] text-neutral-400 font-light">Auto</span>
+                              </div>
+                              <input
+                                type="text"
+                                value={pkg.sku}
+                                onChange={(e) =>
+                                  updateWholesalerRow(idx, {
+                                    sku: e.target.value.toUpperCase(),
+                                    skuManual: true,
+                                  })
+                                }
+                                placeholder="e.g. TQR-LL-WS-1L"
+                                className="w-full h-10 px-3 text-xs font-mono bg-white rounded-xl border border-black/10 text-neutral-800"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                                Cost (With Pkg) ₹ *
                               </label>
                               <input
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                value={pricing.wholesale_price}
+                                required
+                                value={pkg.cost_price}
                                 onChange={(e) =>
-                                  updateTierPrice(
-                                    idx,
-                                    "wholesale_price",
-                                    e.target.value === "" ? "" : Number(e.target.value)
-                                  )
+                                  updateWholesalerRow(idx, {
+                                    cost_price:
+                                      e.target.value === "" ? "" : Number(e.target.value),
+                                  })
                                 }
-                                placeholder="e.g. 58.00"
-                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
+                                placeholder="e.g. 49.80"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
                               />
                             </div>
+
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                                Selling (With Pkg) ₹ *
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                required
+                                value={pkg.selling_price}
+                                onChange={(e) =>
+                                  updateWholesalerRow(idx, {
+                                    selling_price:
+                                      e.target.value === "" ? "" : Number(e.target.value),
+                                  })
+                                }
+                                placeholder="e.g. 58.00"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-emerald-300 text-emerald-950 font-bold"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-1 flex items-center justify-end pb-1">
+                              <button
+                                type="button"
+                                onClick={() => removeWholesalerRow(idx)}
+                                className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                                title="Remove package"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {/* Tab 2: Retailer Pricing */}
-                {activePricingTab === "retailer" && (
-                  <div className="space-y-3">
+                {/* TAB 2: RETAILER */}
+                {activeCategoryTab === "retailer" && (
+                  <div className="space-y-4">
                     <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/70 flex items-center justify-between text-xs text-amber-950 font-medium">
                       <div className="flex items-center gap-2">
                         <Store className="w-4 h-4 text-amber-700 shrink-0" />
-                        <span>Retailer Pricing: Retailers can buy loose refills or packaged pouches.</span>
+                        <span>
+                          Retailer Packages: Retailers buy without packaging (loose refills / own containers). All prices are WITHOUT PACKAGING (WOP).
+                        </span>
                       </div>
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 font-semibold">
-                        Refill / Retail
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 font-semibold shrink-0">
+                        Without Packaging (WOP)
                       </span>
                     </div>
 
-                    {/* Loose chemical refill rate */}
-                    {hasBulkLiquid && (
-                      <div className="p-3.5 rounded-2xl bg-white/90 border border-amber-200/90 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                        <div className="sm:col-span-6 min-w-0">
-                          <span className="text-xs font-medium text-neutral-900 block">
-                            Loose Refill Rate (Customer Brings Container)
-                          </span>
-                          <span className="text-[11px] text-neutral-500 font-light">
-                            Cost: ₹{bulkLiquidCostPerLiter || 0} / Liter (Without Packaging)
-                          </span>
-                        </div>
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-neutral-800">
+                        Retailer Package Offerings
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={addRetailerRow}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-amber-700 text-white text-xs font-normal hover:bg-amber-800 transition-all cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add Retailer Package</span>
+                      </button>
+                    </div>
 
-                        <div className="sm:col-span-6 min-w-0">
-                          <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                            Loose Selling Price / Liter (₹)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={looseRefillRetailPrice}
-                            onChange={(e) =>
-                              setLooseRefillRetailPrice(
-                                e.target.value === "" ? "" : Number(e.target.value)
-                              )
-                            }
-                            placeholder="e.g. 62.00"
-                            className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
-                          />
-                        </div>
+                    {retailerPackages.length === 0 ? (
+                      <div className="p-6 rounded-2xl border border-dashed border-amber-200 text-center text-xs text-neutral-500 bg-amber-50/20">
+                        No retailer packages added. Click &quot;+ Add Retailer Package&quot; to define package sizes sold to retailers (e.g. 1L, 2L, 5L, 10L, 25L, 50L).
                       </div>
-                    )}
-
-                    <div className="space-y-2">
-                      {physicalPackages.map((pkg, idx) => {
-                        const pricing = tierPricingMap[idx] || {
-                          retail_price: "",
-                          wholesale_price: "",
-                          reseller_price: "",
-                        };
-                        return (
+                    ) : (
+                      <div className="space-y-3">
+                        {retailerPackages.map((pkg, idx) => (
                           <div
-                            key={idx}
-                            className="p-3.5 rounded-2xl bg-white/80 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                            key={pkg.id || idx}
+                            className="p-4 rounded-2xl bg-white/85 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
                           >
-                            <div className="sm:col-span-6 min-w-0">
-                              <span className="text-xs font-medium text-neutral-900 block truncate">
-                                {pkg.pack_size || `Package #${idx + 1}`} (Packaged Pack)
-                              </span>
-                              <span className="text-[11px] text-neutral-500 font-light">
-                                Production Cost: ₹{pkg.cost_price || 0}
-                              </span>
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                                Packet Capacity / Size *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={pkg.capacity}
+                                onChange={(e) =>
+                                  updateRetailerRow(idx, { capacity: e.target.value })
+                                }
+                                placeholder="e.g. 1 Liter"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
+                              />
                             </div>
 
-                            <div className="sm:col-span-6 min-w-0">
+                            <div className="sm:col-span-3 min-w-0">
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="text-[11px] font-normal text-neutral-700">
+                                  Variant SKU
+                                </label>
+                                <span className="text-[10px] text-neutral-400 font-light">Auto</span>
+                              </div>
+                              <input
+                                type="text"
+                                value={pkg.sku}
+                                onChange={(e) =>
+                                  updateRetailerRow(idx, {
+                                    sku: e.target.value.toUpperCase(),
+                                    skuManual: true,
+                                  })
+                                }
+                                placeholder="e.g. TQR-LL-RET-1L"
+                                className="w-full h-10 px-3 text-xs font-mono bg-white rounded-xl border border-black/10 text-neutral-800"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2 min-w-0">
                               <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Retail Selling Price (₹)
+                                Cost (No Pkg) ₹ *
                               </label>
                               <input
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                value={pricing.retail_price}
+                                required
+                                value={pkg.cost_price}
                                 onChange={(e) =>
-                                  updateTierPrice(
-                                    idx,
-                                    "retail_price",
-                                    e.target.value === "" ? "" : Number(e.target.value)
-                                  )
+                                  updateRetailerRow(idx, {
+                                    cost_price:
+                                      e.target.value === "" ? "" : Number(e.target.value),
+                                  })
                                 }
-                                placeholder="e.g. 65.00"
-                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
+                                placeholder="e.g. 46.80"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
                               />
                             </div>
+
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                                Selling (No Pkg) ₹ *
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                required
+                                value={pkg.selling_price}
+                                onChange={(e) =>
+                                  updateRetailerRow(idx, {
+                                    selling_price:
+                                      e.target.value === "" ? "" : Number(e.target.value),
+                                  })
+                                }
+                                placeholder="e.g. 62.00"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-amber-300 text-amber-950 font-bold"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-1 flex items-center justify-end pb-1">
+                              <button
+                                type="button"
+                                onClick={() => removeRetailerRow(idx)}
+                                className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                                title="Remove package"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {/* Tab 3: Reseller Pricing */}
-                {activePricingTab === "reseller" && (
-                  <div className="space-y-3">
+                {/* TAB 3: RESELLER */}
+                {activeCategoryTab === "reseller" && (
+                  <div className="space-y-4">
                     <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/70 flex items-center justify-between text-xs text-indigo-950 font-medium">
                       <div className="flex items-center gap-2">
                         <Handshake className="w-4 h-4 text-indigo-700 shrink-0" />
-                        <span>Reseller Pricing: Negotiated distributor prices for resellers.</span>
+                        <span>
+                          Reseller Packages: Resellers buy products without packaging. All prices are WITHOUT PACKAGING (WOP).
+                        </span>
                       </div>
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-indigo-200 text-indigo-900 font-semibold">
-                        Reseller Tier
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-indigo-200 text-indigo-900 font-semibold shrink-0">
+                        Without Packaging (WOP)
                       </span>
                     </div>
 
-                    <div className="space-y-2">
-                      {physicalPackages.map((pkg, idx) => {
-                        const pricing = tierPricingMap[idx] || {
-                          retail_price: "",
-                          wholesale_price: "",
-                          reseller_price: "",
-                        };
-                        return (
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-neutral-800">
+                        Reseller Package Offerings
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={addResellerRow}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-indigo-700 text-white text-xs font-normal hover:bg-indigo-800 transition-all cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add Reseller Package</span>
+                      </button>
+                    </div>
+
+                    {resellerPackages.length === 0 ? (
+                      <div className="p-6 rounded-2xl border border-dashed border-indigo-200 text-center text-xs text-neutral-500 bg-indigo-50/20">
+                        No reseller packages added. Click &quot;+ Add Reseller Package&quot; to define package sizes sold to resellers (e.g. 1L, 2L, 5L without packaging).
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {resellerPackages.map((pkg, idx) => (
                           <div
-                            key={idx}
-                            className="p-3.5 rounded-2xl bg-white/80 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                            key={pkg.id || idx}
+                            className="p-4 rounded-2xl bg-white/85 border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
                           >
-                            <div className="sm:col-span-6 min-w-0">
-                              <span className="text-xs font-medium text-neutral-900 block truncate">
-                                {pkg.pack_size || `Package #${idx + 1}`}
-                              </span>
-                              <span className="text-[11px] text-neutral-500 font-light">
-                                Production Cost: ₹{pkg.cost_price || 0}
-                              </span>
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                                Packet Capacity / Size *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={pkg.capacity}
+                                onChange={(e) =>
+                                  updateResellerRow(idx, { capacity: e.target.value })
+                                }
+                                placeholder="e.g. 1 Liter"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
+                              />
                             </div>
 
-                            <div className="sm:col-span-6 min-w-0">
+                            <div className="sm:col-span-3 min-w-0">
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="text-[11px] font-normal text-neutral-700">
+                                  Variant SKU
+                                </label>
+                                <span className="text-[10px] text-neutral-400 font-light">Auto</span>
+                              </div>
+                              <input
+                                type="text"
+                                value={pkg.sku}
+                                onChange={(e) =>
+                                  updateResellerRow(idx, {
+                                    sku: e.target.value.toUpperCase(),
+                                    skuManual: true,
+                                  })
+                                }
+                                placeholder="e.g. TQR-LL-RSL-1L"
+                                className="w-full h-10 px-3 text-xs font-mono bg-white rounded-xl border border-black/10 text-neutral-800"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2 min-w-0">
                               <label className="block text-[11px] font-normal text-neutral-700 mb-1">
-                                Reseller Selling Price (₹)
+                                Cost (No Pkg) ₹ *
                               </label>
                               <input
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                value={pricing.reseller_price}
+                                required
+                                value={pkg.cost_price}
                                 onChange={(e) =>
-                                  updateTierPrice(
-                                    idx,
-                                    "reseller_price",
-                                    e.target.value === "" ? "" : Number(e.target.value)
-                                  )
+                                  updateResellerRow(idx, {
+                                    cost_price:
+                                      e.target.value === "" ? "" : Number(e.target.value),
+                                  })
                                 }
-                                placeholder="e.g. 60.00"
-                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900 font-semibold"
+                                placeholder="e.g. 46.80"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-black/10 text-neutral-900"
                               />
                             </div>
+
+                            <div className="sm:col-span-3 min-w-0">
+                              <label className="block text-[11px] font-normal text-neutral-700 mb-1">
+                                Selling (No Pkg) ₹ *
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                required
+                                value={pkg.selling_price}
+                                onChange={(e) =>
+                                  updateResellerRow(idx, {
+                                    selling_price:
+                                      e.target.value === "" ? "" : Number(e.target.value),
+                                  })
+                                }
+                                placeholder="e.g. 55.00"
+                                className="w-full h-10 px-3 text-xs bg-white rounded-xl border border-indigo-300 text-indigo-950 font-bold"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-1 flex items-center justify-end pb-1">
+                              <button
+                                type="button"
+                                onClick={() => removeResellerRow(idx)}
+                                className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                                title="Remove package"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
