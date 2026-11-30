@@ -15,6 +15,7 @@ import {
   Calendar,
   Layers,
   ShieldAlert,
+  Droplets,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -89,6 +90,19 @@ export default function InventoryPage() {
     type: "damage_out",
     quantity: 1,
     reason: "",
+  });
+
+  // Pack from bulk form
+  const [packFromBulkOpen, setPackFromBulkOpen] = useState(false);
+  const [submittingPack, setSubmittingPack] = useState(false);
+  const [packForm, setPackForm] = useState({
+    source_variant_id: "",
+    source_batch_id: "",
+    target_variant_id: "",
+    quantity_to_pack: 10,
+    units_consumed_per_pack: 1,
+    packaging_cost_per_unit: 3,
+    notes: "",
   });
 
   const loadData = async () => {
@@ -187,6 +201,11 @@ export default function InventoryPage() {
             ...prev,
             variant_id: prev.variant_id || vList[0].id,
             cost_per_unit: prev.variant_id ? prev.cost_per_unit : vList[0].cost,
+          }));
+          setPackForm((prev) => ({
+            ...prev,
+            source_variant_id: prev.source_variant_id || vList[0].id,
+            target_variant_id: prev.target_variant_id || (vList[1]?.id || vList[0].id),
           }));
         }
       }
@@ -328,6 +347,90 @@ export default function InventoryPage() {
     }
   };
 
+  const handleTargetVariantChange = (targetId: string) => {
+    const target = variantsList.find((v) => v.id === targetId);
+    let multiplier = 1;
+    let pkgCost = 3;
+
+    if (target) {
+      const sizeStr = target.packSize.toLowerCase();
+      if (
+        sizeStr.includes("10l") ||
+        sizeStr.includes("10 l") ||
+        sizeStr.includes("10can") ||
+        sizeStr.includes("10 can")
+      ) {
+        multiplier = 10;
+        pkgCost = 7;
+      } else if (sizeStr.includes("5l") || sizeStr.includes("5 l")) {
+        multiplier = 5;
+        pkgCost = 3;
+      } else if (sizeStr.includes("2l") || sizeStr.includes("2 l")) {
+        multiplier = 2;
+        pkgCost = 3;
+      } else if (
+        sizeStr.includes("1l") ||
+        sizeStr.includes("1 l") ||
+        sizeStr.includes("1 kg") ||
+        sizeStr.includes("1kg")
+      ) {
+        multiplier = 1;
+        pkgCost = 3;
+      } else if (sizeStr.includes("500") || sizeStr.includes("0.5")) {
+        multiplier = 0.5;
+        pkgCost = 2.5;
+      } else if (sizeStr.includes("250") || sizeStr.includes("0.25")) {
+        multiplier = 0.25;
+        pkgCost = 2;
+      }
+    }
+
+    setPackForm((prev) => ({
+      ...prev,
+      target_variant_id: targetId,
+      units_consumed_per_pack: multiplier,
+      packaging_cost_per_unit: pkgCost,
+    }));
+  };
+
+  const handlePackStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!packForm.source_variant_id) {
+      toast.error("Please select a source bulk variant.");
+      return;
+    }
+    if (!packForm.target_variant_id) {
+      toast.error("Please select a target packaged variant.");
+      return;
+    }
+    if (packForm.quantity_to_pack <= 0) {
+      toast.error("Quantity to pack must be at least 1.");
+      return;
+    }
+
+    setSubmittingPack(true);
+    try {
+      const res = await fetch("/api/inventory/pack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(packForm),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        toast.error(payload?.error || "Failed to pack stock.");
+        return;
+      }
+
+      toast.success(payload.message || "Stock packaged successfully!");
+      await loadData();
+      setPackFromBulkOpen(false);
+    } catch (err: any) {
+      toast.error("Error packaging stock: " + err.message);
+    } finally {
+      setSubmittingPack(false);
+    }
+  };
+
   return (
     <div className="min-h-screen pb-12">
       <TopHeader title="Inventory & Batches" />
@@ -405,6 +508,15 @@ export default function InventoryPage() {
 
             <button
               type="button"
+              onClick={() => setPackFromBulkOpen(true)}
+              className="flex items-center gap-1.5 px-4 h-10 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-normal shadow-sm transition-all cursor-pointer"
+            >
+              <Droplets className="w-3.5 h-3.5 text-[#E0FE52]" />
+              <span>Pack from Bulk</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setAdjustStockOpen(true)}
               className="flex items-center gap-1.5 px-4 h-10 rounded-full bg-white/70 text-neutral-800 border border-white/80 text-xs font-light shadow-sm hover:bg-white transition-all"
             >
@@ -458,7 +570,22 @@ export default function InventoryPage() {
                         </span>
                       </td>
                       <td className="py-4 px-4">
-                        <div className="font-normal text-neutral-900">{b.product_name}</div>
+                        <div className="font-normal text-neutral-900 flex items-center gap-1.5">
+                          <span>{b.product_name}</span>
+                          {b.variant_name?.toLowerCase().includes("loose") || b.sku?.toLowerCase().includes("loose") || b.variant_name?.toLowerCase().includes("bulk") ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
+                              💧 Loose Refill
+                            </span>
+                          ) : b.variant_name?.toLowerCase().includes("pouch") || b.sku?.toLowerCase().includes("pch") ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              📦 Pouch Pack
+                            </span>
+                          ) : b.variant_name?.toLowerCase().includes("can") ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-200">
+                              🥫 Can Pack
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="text-[11px] text-neutral-500 font-light">{b.variant_name} ({b.sku})</div>
                       </td>
                       <td className="py-4 px-4 text-neutral-600 font-light">{b.mfg_date}</td>
@@ -772,6 +899,192 @@ export default function InventoryPage() {
                 className="px-6 h-11 rounded-full bg-black text-white text-xs font-normal shadow-sm hover:scale-105 active:scale-95 transition-all"
               >
                 Record Adjustment
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Pack from Bulk Liquid Modal */}
+      <Dialog open={packFromBulkOpen} onOpenChange={setPackFromBulkOpen}>
+        <DialogContent className="sm:max-w-lg p-6 rounded-[28px] bg-white/95 backdrop-blur-2xl border border-white/80 shadow-2xl">
+          <DialogHeader className="pb-3 border-b border-neutral-100">
+            <DialogTitle className="text-base font-normal text-neutral-900 flex items-center gap-2">
+              <Droplets className="w-5 h-5 text-sky-600" />
+              <span>Pack / Bottle from Bulk Liquid</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <form onSubmit={handlePackStock} className="space-y-4 mt-3">
+            {/* Source Bulk Variant */}
+            <div>
+              <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                Source Bulk Chemical / Liquid *
+              </label>
+              <StyledSelect
+                aria-label="Select Source Bulk Variant"
+                value={packForm.source_variant_id}
+                onChange={(e) => {
+                  const sId = e.target.value;
+                  setPackForm((prev) => ({
+                    ...prev,
+                    source_variant_id: sId,
+                  }));
+                }}
+                className="w-full h-11 pl-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900"
+              >
+                <option value="">Select Bulk Liquid Variant</option>
+                {variantsList.map((v) => {
+                  const bStock = batches
+                    .filter((b) => b.product_variant_id === v.id)
+                    .reduce((sum, b) => sum + b.qty_remaining, 0);
+                  return (
+                    <option key={v.id} value={v.id}>
+                      {v.prodName} — {v.packSize} ({bStock} available on hand)
+                    </option>
+                  );
+                })}
+              </StyledSelect>
+            </div>
+
+            {/* Target Packaged Variant */}
+            <div>
+              <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                Target Packaged Size / Format *
+              </label>
+              <StyledSelect
+                aria-label="Select Target Pack Variant"
+                value={packForm.target_variant_id}
+                onChange={(e) => handleTargetVariantChange(e.target.value)}
+                className="w-full h-11 pl-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900"
+              >
+                <option value="">Select Target Package (e.g. 1L Pouch Pack)</option>
+                {variantsList
+                  .filter((v) => v.id !== packForm.source_variant_id)
+                  .map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.prodName} — {v.packSize} ({v.sku})
+                    </option>
+                  ))}
+              </StyledSelect>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                  Packs to Make (Units) *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  value={packForm.quantity_to_pack}
+                  onChange={(e) =>
+                    setPackForm({
+                      ...packForm,
+                      quantity_to_pack: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    })
+                  }
+                  className="w-full h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900 font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                  Liquid per Pack (KG/L)
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={packForm.units_consumed_per_pack}
+                  onChange={(e) =>
+                    setPackForm({
+                      ...packForm,
+                      units_consumed_per_pack: Number(e.target.value) || 1,
+                    })
+                  }
+                  className="w-full h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                  Packaging Cost / Unit (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={packForm.packaging_cost_per_unit}
+                  onChange={(e) =>
+                    setPackForm({
+                      ...packForm,
+                      packaging_cost_per_unit: Number(e.target.value) || 0,
+                    })
+                  }
+                  placeholder="e.g. 3.00 for pouch"
+                  className="w-full h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                  Packaging Note
+                </label>
+                <input
+                  type="text"
+                  value={packForm.notes}
+                  onChange={(e) => setPackForm({ ...packForm, notes: e.target.value })}
+                  placeholder="e.g. Batch run for upcoming orders"
+                  className="w-full h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900"
+                />
+              </div>
+            </div>
+
+            {/* Live Calculation Preview Banner */}
+            {(() => {
+              const totalBulkUsed = (packForm.quantity_to_pack || 0) * (packForm.units_consumed_per_pack || 1);
+              const sourceVar = variantsList.find((v) => v.id === packForm.source_variant_id);
+              const sourceUnitCost = sourceVar?.cost || 0;
+              const unitTotalCost =
+                sourceUnitCost * (packForm.units_consumed_per_pack || 1) +
+                (packForm.packaging_cost_per_unit || 0);
+
+              return (
+                <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 text-xs space-y-2">
+                  <div className="flex items-center justify-between text-sky-950 font-medium">
+                    <span>Summary of Stock Transformation:</span>
+                    <span className="font-semibold text-emerald-800">
+                      Est. Unit Cost: ₹{unitTotalCost.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] text-sky-900">
+                    <div className="p-2 bg-white/70 rounded-xl">
+                      <span className="block text-neutral-500 font-light">Bulk Liquid Deducted:</span>
+                      <span className="font-semibold text-rose-700">-{totalBulkUsed} KG / Liters</span>
+                    </div>
+                    <div className="p-2 bg-white/70 rounded-xl">
+                      <span className="block text-neutral-500 font-light">Packaged Stock Added:</span>
+                      <span className="font-semibold text-emerald-700">
+                        +{packForm.quantity_to_pack} Finished Units
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="pt-2 text-right">
+              <button
+                type="submit"
+                disabled={submittingPack}
+                className="px-6 h-11 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-normal shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+              >
+                {submittingPack ? "Packaging..." : "Confirm & Pack Stock"}
               </button>
             </div>
           </form>
