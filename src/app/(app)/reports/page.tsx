@@ -153,9 +153,16 @@ export default function ReportsPage() {
             .sort((a, b) => b.sales - a.sales);
           setTopProducts(prods);
 
+          const formatCityName = (raw: string) => {
+            const trimmed = raw.trim();
+            if (!trimmed) return "Unspecified";
+            return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+          };
+
           const cityMap: Record<string, number> = {};
           validInvoices.forEach((inv: any) => {
-            const city = (inv.customers as any)?.city || "Unspecified";
+            const rawCity = (inv.customers as any)?.city;
+            const city = rawCity ? formatCityName(rawCity) : "Unspecified";
             cityMap[city] = (cityMap[city] || 0) + (Number(inv.grand_total) || 0);
           });
 

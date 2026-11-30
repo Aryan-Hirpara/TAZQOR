@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
+import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,6 +33,13 @@ export async function GET(request: Request) {
     if (!lowStockItems || lowStockItems.length === 0) {
       return NextResponse.json({ success: true, sent: 0, reason: "All stock levels OK" });
     }
+
+    const todayStr = new Date().toISOString().split("T")[0];
+    const cronKey = `cron-low-stock-${todayStr}`;
+    if (!(await canSendAlert(db, BUSINESS_ID, cronKey, 20))) {
+      return NextResponse.json({ success: true, reason: "Low stock alert already sent today" });
+    }
+    await markAlertSent(db, BUSINESS_ID, cronKey, { count: lowStockItems.length });
 
     const outOfStock = lowStockItems.filter((i: any) => i.stock_status === "out_of_stock");
     const lowStock = lowStockItems.filter((i: any) => i.stock_status === "low_stock");

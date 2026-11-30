@@ -1,7 +1,7 @@
 // src/app/api/notifications/poll/route.ts
 // Real-time alert polling engine: checks Gmail inbox, stale confirmed orders,
-// low/finishing stock, due bills, and daily profit summary.
-// Dispatches real-time Web Push alerts directly to mobile devices.
+// low/finishing stock, due/pending bills, next-day morning briefing, and EOD profit summary.
+// Dispatches real-time Web Push alerts directly to mobile devices with database-backed cooldown.
 
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
@@ -9,25 +9,12 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { fetchGmailInbox } from "@/lib/mail/gmail";
 import { formatINR } from "@/lib/formatting/currency";
+import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
-
-// In-memory cooldown cache to prevent repetitive spam
-const alertCooldowns = new Map<string, number>();
-
-function canSendAlert(key: string, cooldownHours = 4): boolean {
-  const last = alertCooldowns.get(key);
-  if (!last) return true;
-  const elapsed = (Date.now() - last) / (1000 * 60 * 60);
-  return elapsed >= cooldownHours;
-}
-
-function markAlertSent(key: string) {
-  alertCooldowns.set(key, Date.now());
-}
 
 export async function GET(request: NextRequest) {
   return handlePoll(request);
@@ -70,8 +57,8 @@ async function handlePoll(request: NextRequest) {
       if (process.env.MAIL_USER && process.env.MAIL_PASS) {
         const mailResult = await fetchGmailInbox(8);
         if (mailResult.connected && mailResult.messages && mailResult.messages.length > 0) {
-          // Find unread emails or emails in the last 60 minutes
-          const cutoffTime = Date.now() - 60 * 60 * 1000;
+          // Find unread emails or emails in the last 2 hours
+          const cutoffTime = Date.now() - 2 * 60 * 60 * 1000;
           const freshMails = mailResult.messages.filter((m) => {
             const mTime = new Date(m.date).getTime();
             return m.unread || mTime >= cutoffTime;
@@ -79,8 +66,8 @@ async function handlePoll(request: NextRequest) {
 
           for (const mail of freshMails.slice(0, 3)) {
             const key = `mail-${mail.uid}`;
-            if (canSendAlert(key, 24)) {
-              markAlertSent(key);
+            if (await canSendAlert(db, businessId, key, 72)) {
+              await markAlertSent(db, businessId, key, { subject: mail.subject });
               const fromName = mail.fromName || mail.fromEmail || "Sender";
               const subject = mail.subject || "(No Subject)";
               const snippet = mail.snippet ? ` • ${mail.snippet}` : "";
@@ -119,8 +106,8 @@ async function handlePoll(request: NextRequest) {
       if (undeliveredOrders && undeliveredOrders.length > 0) {
         for (const ord of undeliveredOrders) {
           const key = `undelivered-order-${ord.id}`;
-          if (canSendAlert(key, 4)) {
-            markAlertSent(key);
+          if (await canSendAlert(db, businessId, key, 12)) {
+            await markAlertSent(db, businessId, key, { order_number: ord.order_number });
             const cust = ord.customers as any;
             const custName = cust?.shop_name || cust?.name || "Customer";
             const items = (ord.order_items as any[]) || [];
@@ -167,9 +154,9 @@ async function handlePoll(request: NextRequest) {
 
       if (stockItems && stockItems.length > 0) {
         for (const item of stockItems) {
-          const key = `low-stock-${item.product_variant_id}`;
-          if (canSendAlert(key, 6)) {
-            markAlertSent(key);
+          const key = `low-stock-${item.product_variant_id}-${item.stock_status}`;
+          if (await canSendAlert(db, businessId, key, 24)) {
+            await markAlertSent(db, businessId, key);
             const pv = item.product_variants as any;
             const prodName = pv?.products?.name || "Product";
             const packName = pv?.name || "";
@@ -193,46 +180,56 @@ async function handlePoll(request: NextRequest) {
       console.warn("Stock alert check error:", stockErr);
     }
 
-    // ── 5. Due / Overdue Bills Alert ──────────────────────────────────────────
+    // ── 5. Due / Overdue / Pending Bills Alert (Daily) ─────────────────────────
     try {
-      const todayStr = new Date().toISOString().split("T")[0];
-      const { data: overdueInvoices } = await db
-        .from("invoices")
-        .select("id, invoice_number, grand_total, due_date, customers(name, shop_name)")
-        .eq("business_id", businessId)
-        .eq("status", "finalized")
-        .lte("due_date", todayStr)
-        .order("due_date", { ascending: true })
-        .limit(3);
+      const now = new Date();
+      const todayStr = now.toISOString().split("T")[0];
 
-      if (overdueInvoices && overdueInvoices.length > 0) {
-        const { data: outRows } = await db
-          .from("v_invoice_outstanding")
-          .select("invoice_id, outstanding")
-          .in("invoice_id", overdueInvoices.map((i: any) => i.id))
-          .gt("outstanding", 0);
+      // Query all finalized invoices with an outstanding balance
+      const { data: outRows } = await db
+        .from("v_invoice_outstanding")
+        .select("invoice_id, outstanding")
+        .gt("outstanding", 0)
+        .order("outstanding", { ascending: false })
+        .limit(5);
+
+      if (outRows && outRows.length > 0) {
+        const { data: dueInvoices } = await db
+          .from("invoices")
+          .select("id, invoice_number, invoice_date, due_date, grand_total, customers(name, shop_name)")
+          .in("id", outRows.map((r: any) => r.invoice_id));
 
         const outMap = new Map<string, number>(
-          (outRows || []).map((r: any) => [r.invoice_id, Number(r.outstanding) || 0])
+          outRows.map((r: any) => [r.invoice_id, Number(r.outstanding) || 0])
         );
 
-        for (const inv of overdueInvoices) {
+        for (const inv of (dueInvoices || [])) {
           const dueAmt: number = outMap.get(inv.id) || 0;
           if (dueAmt > 0) {
-            const key = `due-bill-${inv.id}`;
-            if (canSendAlert(key, 8)) {
-              markAlertSent(key);
-              const cust = inv.customers as any;
-              const custName = cust?.shop_name || cust?.name || "Customer";
+            // Pending if due_date is passed OR if due_date is null and invoice is > 1 day old
+            const invDate = new Date(inv.invoice_date || inv.created_at);
+            const isDueOrPending = !inv.due_date
+              ? (Date.now() - invDate.getTime()) >= 24 * 60 * 60 * 1000
+              : new Date(inv.due_date).getTime() <= Date.now();
 
-              await sendPushToAllDevices(db, businessId, {
-                title: `💸 Due Bill: ${custName} (${inv.invoice_number})`,
-                body: `Balance Due: ${formatINR(dueAmt)} • Due Date: ${inv.due_date}`,
-                url: `/invoices/${inv.id}`,
-                tag: key,
-                requireInteraction: true,
-              });
-              eventsFired.push(`bill:${inv.invoice_number}`);
+            if (isDueOrPending) {
+              // Keyed with today's date so it notifies once per day
+              const key = `due-bill-${inv.id}-${todayStr}`;
+              if (await canSendAlert(db, businessId, key, 20)) {
+                await markAlertSent(db, businessId, key, { dueAmt, invoice_number: inv.invoice_number });
+                const cust = inv.customers as any;
+                const custName = cust?.shop_name || cust?.name || "Customer";
+                const dateLabel = inv.due_date ? `Due: ${inv.due_date}` : `Billed: ${inv.invoice_date || "Recent"}`;
+
+                await sendPushToAllDevices(db, businessId, {
+                  title: `💸 Payment Pending: ${custName} (${inv.invoice_number})`,
+                  body: `Balance Due: ${formatINR(dueAmt)} • ${dateLabel} — payment pending`,
+                  url: `/invoices/${inv.id}`,
+                  tag: `due-bill-${inv.id}`,
+                  requireInteraction: true,
+                });
+                eventsFired.push(`bill:${inv.invoice_number}`);
+              }
             }
           }
         }
@@ -241,20 +238,59 @@ async function handlePoll(request: NextRequest) {
       console.warn("Due bill alert error:", billErr);
     }
 
-    // ── 6. End of Day Total Sales & Profit Alert ──────────────────────────────
+    // ── 6. Daily Performance Summaries ───────────────────────────────────────
     try {
-      // Check current time in IST (UTC+5:30)
       const nowUtc = Date.now();
       const istTime = new Date(nowUtc + 5.5 * 60 * 60 * 1000);
       const istHour = istTime.getUTCHours();
       const istDateStr = istTime.toISOString().split("T")[0];
 
-      // Send daily summary alert between 9:00 PM and 11:59 PM IST
-      if (istHour >= 21) {
-        const key = `daily-summary-${istDateStr}`;
-        if (canSendAlert(key, 18)) {
-          markAlertSent(key);
+      // A. Next-day morning briefing (7:00 AM - 12:00 PM IST) about YESTERDAY'S sales & profit
+      if (istHour >= 7 && istHour < 12) {
+        const morningKey = `morning-briefing-${istDateStr}`;
+        if (await canSendAlert(db, businessId, morningKey, 20)) {
+          const yDate = new Date(istTime);
+          yDate.setUTCDate(yDate.getUTCDate() - 1);
+          const yesterdayStr = yDate.toISOString().split("T")[0];
 
+          const { data: yInvoices } = await db
+            .from("invoices")
+            .select("grand_total")
+            .eq("business_id", businessId)
+            .eq("status", "finalized")
+            .gte("finalized_at", `${yesterdayStr}T00:00:00`)
+            .lte("finalized_at", `${yesterdayStr}T23:59:59`);
+
+          const ySales = (yInvoices || []).reduce((s: number, i: any) => s + Number(i.grand_total || 0), 0);
+          const yBillsCount = (yInvoices || []).length;
+
+          const { data: yExpenses } = await db
+            .from("expenses")
+            .select("amount")
+            .eq("business_id", businessId)
+            .eq("expense_date", yesterdayStr);
+
+          const yExpenseTotal = (yExpenses || []).reduce((s: number, e: any) => s + Number(e.amount || 0), 0);
+          const yProfit = ySales - yExpenseTotal;
+
+          if (yBillsCount > 0 || ySales > 0) {
+            await markAlertSent(db, businessId, morningKey, { yesterdayStr, ySales, yBillsCount, yProfit });
+            await sendPushToAllDevices(db, businessId, {
+              title: `🌅 Yesterday's Performance Briefing`,
+              body: `Yesterday Sales: ${formatINR(ySales)} (${yBillsCount} bills) • Net Profit: ${formatINR(yProfit)}`,
+              url: "/dashboard",
+              tag: morningKey,
+              requireInteraction: true,
+            });
+            eventsFired.push("morning-briefing");
+          }
+        }
+      }
+
+      // B. End-of-day summary (8:30 PM - 11:59 PM IST) about TODAY'S performance
+      if (istHour >= 20) {
+        const eveningKey = `evening-summary-${istDateStr}`;
+        if (await canSendAlert(db, businessId, eveningKey, 20)) {
           const { data: todayInvoices } = await db
             .from("invoices")
             .select("grand_total")
@@ -263,10 +299,7 @@ async function handlePoll(request: NextRequest) {
             .gte("finalized_at", `${istDateStr}T00:00:00`)
             .lte("finalized_at", `${istDateStr}T23:59:59`);
 
-          const todaySales = (todayInvoices || []).reduce(
-            (s: number, i: any) => s + Number(i.grand_total || 0),
-            0
-          );
+          const todaySales = (todayInvoices || []).reduce((s: number, i: any) => s + Number(i.grand_total || 0), 0);
           const billsCount = (todayInvoices || []).length;
 
           const { data: todayExpenses } = await db
@@ -275,18 +308,15 @@ async function handlePoll(request: NextRequest) {
             .eq("business_id", businessId)
             .eq("expense_date", istDateStr);
 
-          const todayExpenseTotal = (todayExpenses || []).reduce(
-            (s: number, e: any) => s + Number(e.amount || 0),
-            0
-          );
-
+          const todayExpenseTotal = (todayExpenses || []).reduce((s: number, e: any) => s + Number(e.amount || 0), 0);
           const todayProfit = todaySales - todayExpenseTotal;
 
+          await markAlertSent(db, businessId, eveningKey, { todaySales, billsCount, todayProfit });
           await sendPushToAllDevices(db, businessId, {
             title: `📊 Daily Summary: Total Sales & Profit`,
-            body: `Today Sales: ${formatINR(todaySales)} (${billsCount} bills) • Profit: ${formatINR(todayProfit)}`,
+            body: `Today Sales: ${formatINR(todaySales)} (${billsCount} bills) • Net Profit: ${formatINR(todayProfit)}`,
             url: "/dashboard",
-            tag: key,
+            tag: eveningKey,
             requireInteraction: true,
           });
           eventsFired.push("daily-summary");

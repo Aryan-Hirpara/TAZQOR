@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { fetchGmailInbox } from "@/lib/mail/gmail";
+import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,22 +39,31 @@ export async function GET(request: Request) {
       return new Date(m.date) >= cutoff;
     });
 
-    if (newMails.length === 0) {
-      return NextResponse.json({ success: true, sent: 0, reason: "No new emails" });
+    const freshMails = [];
+    for (const m of newMails) {
+      const key = `mail-${m.uid}`;
+      if (await canSendAlert(db, BUSINESS_ID, key, 72)) {
+        freshMails.push(m);
+        await markAlertSent(db, BUSINESS_ID, key, { subject: m.subject });
+      }
     }
 
-    const first = newMails[0];
+    if (freshMails.length === 0) {
+      return NextResponse.json({ success: true, sent: 0, reason: "All emails already notified" });
+    }
+
+    const first = freshMails[0];
     const fromName = first.fromName || first.fromEmail || "Unknown sender";
     const subject = first.subject || "(No subject)";
 
     let title = "";
     let body = "";
-    if (newMails.length === 1) {
+    if (freshMails.length === 1) {
       title = `📧 New Email: ${fromName}`;
       body = subject.length > 80 ? subject.substring(0, 77) + "…" : subject;
     } else {
-      title = `📧 ${newMails.length} New Emails`;
-      body = `From: ${fromName}${newMails.length > 1 ? ` +${newMails.length - 1} more` : ""} • ${subject}`;
+      title = `📧 ${freshMails.length} New Emails`;
+      body = `From: ${fromName}${freshMails.length > 1 ? ` +${freshMails.length - 1} more` : ""} • ${subject}`;
     }
 
     const pushResult = await sendPushToAllDevices(db, BUSINESS_ID, {

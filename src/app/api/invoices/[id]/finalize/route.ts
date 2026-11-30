@@ -167,6 +167,58 @@ export async function POST(
         return NextResponse.json({ success: false, error: updErr.message }, { status: 400 });
       }
 
+      // Backfill invoice_item_batches from order delivery stock movements if not already present
+      const [{ data: orderMovements }, { data: orderItems }, { data: invItems }] = await Promise.all([
+        auth.db
+          .from("stock_movements")
+          .select("id, product_variant_id, batch_id, quantity, reference_line_id, batches(cost_per_unit)")
+          .eq("reference_id", invoice.order_id)
+          .eq("movement_type", "sale_out")
+          .not("batch_id", "is", null),
+        auth.db
+          .from("order_items")
+          .select("id, product_variant_id")
+          .eq("order_id", invoice.order_id),
+        auth.db
+          .from("invoice_items")
+          .select("id, product_variant_id")
+          .eq("invoice_id", invoiceId),
+      ]);
+
+      if (orderMovements && orderMovements.length > 0 && invItems && invItems.length > 0) {
+        const batchAllocRows: Array<{
+          invoice_item_id: string;
+          batch_id: string;
+          quantity_allocated: number;
+          cost_per_unit: number;
+        }> = [];
+
+        for (const item of invItems) {
+          const matchingOi = (orderItems || []).find((oi: any) => oi.product_variant_id === item.product_variant_id);
+          const itemMovements = orderMovements.filter((m: any) =>
+            (matchingOi && m.reference_line_id === matchingOi.id) ||
+            m.product_variant_id === item.product_variant_id
+          );
+
+          const seenBatchIds = new Set<string>();
+          for (const mv of itemMovements) {
+            if (!seenBatchIds.has(mv.batch_id)) {
+              batchAllocRows.push({
+                invoice_item_id: item.id,
+                batch_id: mv.batch_id,
+                quantity_allocated: mv.quantity,
+                cost_per_unit: (mv.batches as any)?.cost_per_unit || 0,
+              });
+              seenBatchIds.add(mv.batch_id);
+            }
+          }
+        }
+
+        if (batchAllocRows.length > 0) {
+          await auth.db.from("invoice_item_batches").insert(batchAllocRows);
+        }
+      }
+
       const triggerFinalizePush = async (invNum: string, paidAmt?: number) => {
         try {
           const custName = customerRow?.shop_name || customerRow?.name || "Customer";

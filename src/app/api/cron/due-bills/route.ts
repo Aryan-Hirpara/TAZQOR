@@ -1,10 +1,11 @@
 // src/app/api/cron/due-bills/route.ts
-// Vercel Cron: runs daily at 10 AM IST — alerts on overdue unpaid invoices
+// Vercel Cron: runs daily at 10 AM IST — alerts on overdue and pending unpaid invoices
 
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { formatINR } from "@/lib/formatting/currency";
+import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,52 +24,50 @@ export async function GET(request: Request) {
 
   try {
     const today = new Date().toISOString().split("T")[0];
-
-    // Get overdue invoices with outstanding balances
-    const { data: overdueInvs } = await db
-      .from("invoices")
-      .select("id, invoice_number, grand_total, due_date, customers(name, shop_name)")
-      .eq("business_id", BUSINESS_ID)
-      .eq("status", "finalized")
-      .lt("due_date", today)
-      .not("due_date", "is", null)
-      .order("due_date", { ascending: true })
-      .limit(10);
-
-    if (!overdueInvs || overdueInvs.length === 0) {
-      return NextResponse.json({ success: true, sent: 0, reason: "No overdue bills" });
+    const cronKey = `cron-due-bills-${today}`;
+    if (!(await canSendAlert(db, BUSINESS_ID, cronKey, 20))) {
+      return NextResponse.json({ success: true, reason: "Already alerted today" });
     }
 
-    // Cross-check with v_invoice_outstanding to confirm still unpaid
+    // Get all invoices with positive outstanding balances
     const { data: outRows } = await db
       .from("v_invoice_outstanding")
       .select("invoice_id, outstanding")
-      .in("invoice_id", overdueInvs.map((i: any) => i.id))
       .gt("outstanding", 0);
 
-    const outMap = new Map((outRows || []).map((r: any) => [r.invoice_id, Number(r.outstanding)]));
-    const unpaid = overdueInvs.filter((i: any) => (outMap.get(i.id) || 0) > 0);
-
-    if (unpaid.length === 0) {
-      return NextResponse.json({ success: true, sent: 0, reason: "All overdue invoices are settled" });
+    if (!outRows || outRows.length === 0) {
+      return NextResponse.json({ success: true, sent: 0, reason: "All invoices are settled" });
     }
 
-    const totalOverdue = unpaid.reduce((s: number, i: any) => s + (outMap.get(i.id) || 0), 0);
-    const first = unpaid[0];
+    const { data: unpaidInvs } = await db
+      .from("invoices")
+      .select("id, invoice_number, invoice_date, grand_total, due_date, customers(name, shop_name)")
+      .eq("business_id", BUSINESS_ID)
+      .eq("status", "finalized")
+      .in("id", outRows.map((r: any) => r.invoice_id))
+      .order("invoice_date", { ascending: true });
+
+    if (!unpaidInvs || unpaidInvs.length === 0) {
+      return NextResponse.json({ success: true, sent: 0, reason: "No matching finalized invoices" });
+    }
+
+    const outMap = new Map((outRows || []).map((r: any) => [r.invoice_id, Number(r.outstanding)]));
+    const totalOverdue = unpaidInvs.reduce((s: number, i: any) => s + (outMap.get(i.id) || 0), 0);
+    const first = unpaidInvs[0];
     const custName = (first.customers as any)?.shop_name || (first.customers as any)?.name || "Customer";
-    const daysOverdue = Math.floor((Date.now() - new Date(first.due_date).getTime()) / 86400000);
 
     let title = "";
     let body = "";
 
-    if (unpaid.length === 1) {
-      title = `💸 Overdue: ${first.invoice_number}`;
-      body = `${custName} • ${formatINR(outMap.get(first.id) || 0)} • ${daysOverdue} day${daysOverdue !== 1 ? "s" : ""} overdue`;
+    if (unpaidInvs.length === 1) {
+      title = `💸 Pending Bill: ${first.invoice_number}`;
+      body = `${custName} • ${formatINR(outMap.get(first.id) || 0)} pending payment`;
     } else {
-      title = `💸 ${unpaid.length} Bills Overdue — ${formatINR(totalOverdue)}`;
-      body = `${custName} +${unpaid.length - 1} more • Total outstanding: ${formatINR(totalOverdue)}`;
+      title = `💸 ${unpaidInvs.length} Bills Pending Payment — ${formatINR(totalOverdue)}`;
+      body = `${custName} +${unpaidInvs.length - 1} more • Total outstanding: ${formatINR(totalOverdue)}`;
     }
 
+    await markAlertSent(db, BUSINESS_ID, cronKey, { count: unpaidInvs.length, totalOverdue });
     const result = await sendPushToAllDevices(db, BUSINESS_ID, {
       title,
       body,
@@ -77,9 +76,8 @@ export async function GET(request: Request) {
       requireInteraction: true,
     });
 
-    return NextResponse.json({ success: true, ...result, unpaidCount: unpaid.length, totalOverdue });
+    return NextResponse.json({ success: true, ...result, unpaidCount: unpaidInvs.length, totalOverdue });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message }, { status: 500 });
   }
 }
-

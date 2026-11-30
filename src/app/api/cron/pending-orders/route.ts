@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { formatINR } from "@/lib/formatting/currency";
+import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,6 +38,13 @@ export async function GET(request: Request) {
     if (!staleOrders || staleOrders.length === 0) {
       return NextResponse.json({ success: true, sent: 0, reason: "No stale orders" });
     }
+
+    const todayStr = new Date().toISOString().split("T")[0];
+    const cronKey = `cron-pending-orders-${todayStr}`;
+    if (!(await canSendAlert(db, BUSINESS_ID, cronKey, 12))) {
+      return NextResponse.json({ success: true, reason: "Pending orders already alerted recently" });
+    }
+    await markAlertSent(db, BUSINESS_ID, cronKey, { count: staleOrders.length });
 
     // Build one meaningful notification per stale order batch
     const count = staleOrders.length;

@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { formatINR } from "@/lib/formatting/currency";
+import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,6 +26,10 @@ export async function GET(request: Request) {
   try {
     const today = new Date();
     const todayStr = today.toISOString().split("T")[0];
+    const cronKey = `cron-daily-summary-${todayStr}`;
+    if (!(await canSendAlert(db, BUSINESS_ID, cronKey, 20))) {
+      return NextResponse.json({ success: true, reason: "Daily summary already sent today" });
+    }
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
     const yesterdayStr = yesterday.toISOString().split("T")[0];
@@ -81,6 +86,7 @@ export async function GET(request: Request) {
       if (pendingOrders && pendingOrders > 0) body += ` • ${pendingOrders} order${pendingOrders !== 1 ? "s" : ""} pending`;
     }
 
+    await markAlertSent(db, BUSINESS_ID, cronKey, { todaySales, todayBillCount, profit });
     const result = await sendPushToAllDevices(db, BUSINESS_ID, {
       title: `📊 ${today.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })} Summary`,
       body,

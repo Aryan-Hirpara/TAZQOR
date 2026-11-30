@@ -201,6 +201,46 @@ export async function createCustomer(data: Partial<Customer>): Promise<Customer>
   };
 }
 
+export async function updateCustomer(id: string, data: Partial<Customer>): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = createClient();
+    const updatePayload: Record<string, any> = {};
+
+    if (data.name !== undefined) updatePayload.name = data.name.trim();
+    if (data.shop_name !== undefined) updatePayload.shop_name = data.shop_name.trim();
+    if (data.contact_person !== undefined) updatePayload.contact_person = data.contact_person?.trim() || null;
+    if (data.phone !== undefined) updatePayload.phone = data.phone.trim();
+    if (data.whatsapp !== undefined) updatePayload.whatsapp = data.whatsapp?.trim() || null;
+    if (data.email !== undefined) updatePayload.email = data.email?.trim() || null;
+    if (data.type !== undefined) updatePayload.type = data.type;
+    if (data.billing_address !== undefined) updatePayload.billing_address = data.billing_address?.trim() || null;
+    if (data.delivery_address !== undefined) updatePayload.delivery_address = data.delivery_address?.trim() || null;
+    if (data.city !== undefined) updatePayload.city = data.city?.trim() || null;
+    if (data.district !== undefined) updatePayload.district = data.district?.trim() || null;
+    if (data.state !== undefined) updatePayload.state = data.state?.trim() || null;
+    if (data.pin !== undefined) updatePayload.pin = data.pin?.trim() || null;
+    if (data.lat !== undefined) updatePayload.lat = data.lat || null;
+    if (data.lng !== undefined) updatePayload.lng = data.lng || null;
+    if (data.notes !== undefined) updatePayload.notes = data.notes?.trim() || null;
+
+    updatePayload.updated_at = new Date().toISOString();
+
+    const { error } = await supabase
+      .from("customers")
+      .update(updatePayload)
+      .eq("id", id);
+
+    if (error) {
+      console.error("Supabase updateCustomer error:", error);
+      return { success: false, error: error.message };
+    }
+    return { success: true };
+  } catch (err: any) {
+    console.error("updateCustomer exception:", err);
+    return { success: false, error: err?.message || "Unknown error" };
+  }
+}
+
 export async function deleteCustomer(id: string): Promise<{ success: boolean; error?: string }> {
   try {
     const supabase = createClient();
