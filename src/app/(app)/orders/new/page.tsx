@@ -17,6 +17,8 @@ interface VariantOption {
   prod_name: string;
   pack: string;
   price: number;
+  wholesale_price?: number;
+  reseller_price?: number;
   stock: number;
 }
 
@@ -59,6 +61,8 @@ export default function NewOrderPage() {
               prod_name: p.name,
               pack: v.pack_size || v.name || "Standard",
               price: Number(v.selling_price) || 0,
+              wholesale_price: v.wholesale_price,
+              reseller_price: v.reseller_price,
               stock: Number(v.current_stock) || 0,
             });
           }
@@ -66,13 +70,22 @@ export default function NewOrderPage() {
         setProductList(flattened);
 
         if (flattened.length > 0) {
+          const initialCust = custs[0];
+          const custType = (initialCust?.type || "").toLowerCase();
+          const initialPrice =
+            custType.includes("wholesale") && flattened[0].wholesale_price !== undefined
+              ? flattened[0].wholesale_price
+              : custType.includes("reseller") && flattened[0].reseller_price !== undefined
+              ? flattened[0].reseller_price
+              : flattened[0].price;
+
           setLines([
             {
               variant_id: flattened[0].variant_id,
               product_name: flattened[0].prod_name,
               pack_size: flattened[0].pack,
               quantity: 1,
-              unit_price: flattened[0].price,
+              unit_price: initialPrice,
               stock_available: flattened[0].stock,
             },
           ]);
@@ -85,6 +98,33 @@ export default function NewOrderPage() {
     }
     loadData();
   }, []);
+
+  const getPriceForCustomer = (item: VariantOption, custId: string) => {
+    const selCust = customerList.find((c) => c.id === custId);
+    const custType = (selCust?.type || "").toLowerCase();
+    if (custType.includes("wholesale") && item.wholesale_price !== undefined && item.wholesale_price > 0) {
+      return item.wholesale_price;
+    }
+    if (custType.includes("reseller") && item.reseller_price !== undefined && item.reseller_price > 0) {
+      return item.reseller_price;
+    }
+    return item.price;
+  };
+
+  const handleCustomerChange = (newCustId: string) => {
+    setCustomer(newCustId);
+    // Update line prices automatically to match customer tier
+    setLines((prev) =>
+      prev.map((line) => {
+        const item = productList.find((p) => p.variant_id === line.variant_id);
+        if (!item) return line;
+        return {
+          ...line,
+          unit_price: getPriceForCustomer(item, newCustId),
+        };
+      })
+    );
+  };
 
   const addLine = () => {
     if (productList.length === 0) {
@@ -99,7 +139,7 @@ export default function NewOrderPage() {
         product_name: picked.prod_name,
         pack_size: picked.pack,
         quantity: 1,
-        unit_price: picked.price,
+        unit_price: getPriceForCustomer(picked, customer),
         stock_available: picked.stock,
       },
     ]);
@@ -114,7 +154,7 @@ export default function NewOrderPage() {
       variant_id: match.variant_id,
       product_name: match.prod_name,
       pack_size: match.pack,
-      unit_price: match.price,
+      unit_price: getPriceForCustomer(match, customer),
       stock_available: match.stock,
     };
     setLines(copy);
@@ -232,7 +272,7 @@ export default function NewOrderPage() {
                     <StyledSelect
                       aria-label="Select Customer Shop"
                       value={customer}
-                      onChange={(e) => setCustomer(e.target.value)}
+                      onChange={(e) => handleCustomerChange(e.target.value)}
                       className="h-10 py-0 text-xs bg-white/80 border-white/80"
                     >
                       {customerList.map((c) => (

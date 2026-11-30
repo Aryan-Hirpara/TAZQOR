@@ -5,6 +5,7 @@ import {
   encodeComboRecipe,
   parseComboRecipe,
 } from "@/lib/products/combo-pack";
+import { parseTierPricing } from "@/lib/products/tier-pricing";
 
 export interface ProductVariant {
   id: string;
@@ -14,6 +15,8 @@ export interface ProductVariant {
   pack_size: string;
   cost_price: number;
   selling_price: number;
+  wholesale_price?: number;
+  reseller_price?: number;
   tax_rate: number;
   reorder_level: number;
   current_stock: number;
@@ -64,6 +67,7 @@ export async function getProducts(query?: { search?: string; categoryId?: string
 
       let list: Product[] = dbProducts.map((p: any) => {
         const productLevelRecipe = parseComboRecipe(p.image_url);
+        const tierPricing = parseTierPricing(p.image_url);
         const variants: ProductVariant[] = (p.product_variants || []).map((v: any) => {
           const isCombo = Boolean(productLevelRecipe && productLevelRecipe.length > 0);
           const stock = stockMap.get(v.id);
@@ -73,6 +77,11 @@ export async function getProducts(query?: { search?: string; categoryId?: string
             ? Number(stock.total_quantity_on_hand)
             : 0;
 
+          const variantTier =
+            tierPricing?.tiers?.[v.sku] ||
+            tierPricing?.tiers?.[v.pack_size] ||
+            tierPricing?.tiers?.[v.name];
+
           return {
             id: v.id,
             product_id: v.product_id,
@@ -81,6 +90,14 @@ export async function getProducts(query?: { search?: string; categoryId?: string
             pack_size: v.pack_size || "",
             cost_price: Number(v.cost_price) || 0,
             selling_price: Number(v.selling_price) || 0,
+            wholesale_price:
+              variantTier?.wholesale_price !== undefined
+                ? Number(variantTier.wholesale_price)
+                : undefined,
+            reseller_price:
+              variantTier?.reseller_price !== undefined
+                ? Number(variantTier.reseller_price)
+                : undefined,
             tax_rate: v.tax_rates?.rate !== undefined ? Number(v.tax_rates.rate) : 18,
             reorder_level: Number(v.reorder_level) || 0,
             current_stock: currentStock,
@@ -184,6 +201,7 @@ export async function createProduct(data: {
   description?: string;
   category_id?: string;
   combo_items?: ComboRecipeItem[];
+  tier_pricing?: string;
   variants?: Array<{
     pack_size: string;
     name: string;

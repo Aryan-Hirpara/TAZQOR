@@ -33,6 +33,8 @@ interface VariantOption {
   sku: string;
   hsn: string;
   unit_price: number;
+  wholesale_price?: number;
+  reseller_price?: number;
   tax_rate: number;
   stock_on_hand: number;
   is_combo?: boolean;
@@ -109,6 +111,8 @@ function NewInvoiceForm() {
               sku: v.sku || p.sku || "",
               hsn: p.hsn || "",
               unit_price: Number(v.selling_price) || 0,
+              wholesale_price: v.wholesale_price,
+              reseller_price: v.reseller_price,
               tax_rate: Number(v.tax_rate) || 18,
               stock_on_hand: Number(v.current_stock) || 0,
               is_combo: Boolean(v.is_combo),
@@ -119,9 +123,9 @@ function NewInvoiceForm() {
 
         const isGstReady = Boolean(
           settings?.gst_enabled &&
-            settings?.gst_confirmed &&
-            settings?.gstin &&
-            settings.gstin.trim().length === 15
+          settings?.gst_confirmed &&
+          settings?.gstin &&
+          settings.gstin.trim().length === 15
         );
         setGstEligible(isGstReady);
         setMode(isGstReady ? "gst" : "non_gst");
@@ -234,6 +238,32 @@ function NewInvoiceForm() {
     toast.success(`Loaded ${newLines.length} item(s) from Order ${ord.order_number}`);
   };
 
+  const getPriceForCustomer = (item: VariantOption, custId: string) => {
+    const selCust = customerList.find((c) => c.id === custId);
+    const custType = (selCust?.type || "").toLowerCase();
+    if (custType.includes("wholesale") && item.wholesale_price !== undefined && item.wholesale_price > 0) {
+      return item.wholesale_price;
+    }
+    if (custType.includes("reseller") && item.reseller_price !== undefined && item.reseller_price > 0) {
+      return item.reseller_price;
+    }
+    return item.unit_price;
+  };
+
+  const handleCustomerChange = (newCustId: string) => {
+    setCustomer(newCustId);
+    setLines((prev) =>
+      prev.map((line) => {
+        const item = variants.find((v) => v.variant_id === line.variant_id);
+        if (!item) return line;
+        return {
+          ...line,
+          unit_price: getPriceForCustomer(item, newCustId),
+        };
+      })
+    );
+  };
+
   const handleProductChange = (idx: number, variantId: string) => {
     const match = variants.find((v) => v.variant_id === variantId);
     if (!match) return;
@@ -241,6 +271,7 @@ function NewInvoiceForm() {
     copy[idx] = {
       ...copy[idx],
       ...match,
+      unit_price: getPriceForCustomer(match, customer),
     };
     setLines(copy);
   };
@@ -374,13 +405,13 @@ function NewInvoiceForm() {
 
       let paymentPayload:
         | {
-            status: "paid";
-            method: PaymentMethod;
-            amount: number;
-            payment_date: string;
-            reference: string | null;
-            idempotency_key: string;
-          }
+          status: "paid";
+          method: PaymentMethod;
+          amount: number;
+          payment_date: string;
+          reference: string | null;
+          idempotency_key: string;
+        }
         | undefined;
 
       if (paymentStatus === "paid" && invoiceTotals.grandTotal > 0) {
@@ -486,22 +517,20 @@ function NewInvoiceForm() {
                   <button
                     type="button"
                     onClick={() => setMode("gst")}
-                    className={`px-4 py-2 text-xs rounded-full transition-all cursor-pointer ${
-                      mode === "gst"
-                        ? "bg-black text-white font-normal"
-                        : "text-neutral-700 hover:text-black font-light"
-                    }`}
+                    className={`px-4 py-2 text-xs rounded-full transition-all cursor-pointer ${mode === "gst"
+                      ? "bg-black text-white font-normal"
+                      : "text-neutral-700 hover:text-black font-light"
+                      }`}
                   >
                     GST Tax Invoice
                   </button>
                   <button
                     type="button"
                     onClick={() => setMode("non_gst")}
-                    className={`px-4 py-2 text-xs rounded-full transition-all cursor-pointer ${
-                      mode === "non_gst"
-                        ? "bg-black text-white font-normal"
-                        : "text-neutral-700 hover:text-black font-light"
-                    }`}
+                    className={`px-4 py-2 text-xs rounded-full transition-all cursor-pointer ${mode === "non_gst"
+                      ? "bg-black text-white font-normal"
+                      : "text-neutral-700 hover:text-black font-light"
+                      }`}
                   >
                     Non-GST Bill / Receipt
                   </button>
@@ -562,7 +591,7 @@ function NewInvoiceForm() {
                     <StyledSelect
                       aria-label="Customer Account"
                       value={customer}
-                      onChange={(e) => setCustomer(e.target.value)}
+                      onChange={(e) => handleCustomerChange(e.target.value)}
                       className="h-10 py-0 text-xs bg-white/80 border-white/80"
                     >
                       {customerList.map((c) => (
@@ -571,22 +600,6 @@ function NewInvoiceForm() {
                         </option>
                       ))}
                     </StyledSelect>
-                    {(() => {
-                      const sel = customerList.find((c) => c.id === customer);
-                      if (!sel) return null;
-                      return (
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-black text-[#D7FF00] uppercase tracking-wide">
-                            {sel.type || "Customer"}
-                          </span>
-                          {sel.city && (
-                            <span className="text-[10px] text-neutral-500 font-light">
-                              📍 {sel.city}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })()}
                   </div>
 
                   <div className="min-w-0">
@@ -836,9 +849,8 @@ function NewInvoiceForm() {
                             </>
                           )}
                           <span
-                            className={`ml-auto text-[10px] font-medium ${
-                              hasStock ? "text-emerald-700" : "text-amber-700"
-                            }`}
+                            className={`ml-auto text-[10px] font-medium ${hasStock ? "text-emerald-700" : "text-amber-700"
+                              }`}
                           >
                             {hasStock ? "✓" : "!"} {line.stock_on_hand}{" "}
                             {line.is_combo ? "buildable from combo items" : "in FEFO batches"}
@@ -881,11 +893,10 @@ function NewInvoiceForm() {
                       <button
                         type="button"
                         onClick={() => setPaymentStatus("unpaid")}
-                        className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                          paymentStatus === "unpaid"
-                            ? "bg-[#0A0A0A] text-white border-[#0A0A0A] shadow-xs"
-                            : "bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100"
-                        }`}
+                        className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${paymentStatus === "unpaid"
+                          ? "bg-[#0A0A0A] text-white border-[#0A0A0A] shadow-xs"
+                          : "bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                          }`}
                       >
                         Unpaid (On Credit)
                       </button>
@@ -895,11 +906,10 @@ function NewInvoiceForm() {
                           setPaymentStatus("paid");
                           setPaymentAmountOverride(null);
                         }}
-                        className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                          paymentStatus === "paid"
-                            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                            : "bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100"
-                        }`}
+                        className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${paymentStatus === "paid"
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                          : "bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                          }`}
                       >
                         Paid (Settled Now)
                       </button>
@@ -917,11 +927,10 @@ function NewInvoiceForm() {
                                 key={opt.value}
                                 type="button"
                                 onClick={() => setPaymentMethod(opt.value)}
-                                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all cursor-pointer ${
-                                  paymentMethod === opt.value
-                                    ? "bg-[#0A0A0A] text-white border-[#0A0A0A]"
-                                    : "bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100"
-                                }`}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all cursor-pointer ${paymentMethod === opt.value
+                                  ? "bg-[#0A0A0A] text-white border-[#0A0A0A]"
+                                  : "bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                                  }`}
                               >
                                 {opt.label}
                               </button>
@@ -1076,8 +1085,8 @@ function NewInvoiceForm() {
                         ? "Finalizing & Recording Payment..."
                         : "Finalizing & Deducting Stock..."
                       : paymentStatus === "paid"
-                      ? "Finalize & Mark Paid"
-                      : "Finalize & Issue Stock"}
+                        ? "Finalize & Mark Paid"
+                        : "Finalize & Issue Stock"}
                   </span>
                 </button>
               </div>

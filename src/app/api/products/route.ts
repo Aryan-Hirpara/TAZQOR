@@ -73,7 +73,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const encodedRecipe = hasComboRecipe ? encodeComboRecipe(comboItems) : null;
+    const rawTierPricing =
+      typeof body?.tier_pricing === "string" ? body.tier_pricing.trim() : null;
+    const encodedImageUrl = hasComboRecipe
+      ? encodeComboRecipe(comboItems)
+      : rawTierPricing;
 
     const { data: catalogSkuRows } = await auth.db
       .from("product_variants")
@@ -142,7 +146,7 @@ export async function POST(request: NextRequest) {
         hsn,
         description,
         category_id: categoryId,
-        image_url: encodedRecipe,
+        image_url: encodedImageUrl,
         status: "active",
       })
       .select()
