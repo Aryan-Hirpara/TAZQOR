@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
+import { formatNotesWithPackaging } from "@/lib/orders/order-packaging";
 
 interface OrderLineInput {
   product_variant_id: string;
@@ -27,10 +28,13 @@ export async function POST(request: NextRequest) {
     const customerId =
       typeof body?.customer_id === "string" ? body.customer_id.trim() : "";
     const status = body?.status === "draft" ? "draft" : "confirmed";
-    const notes =
+    const rawNotes =
       typeof body?.notes === "string" && body.notes.trim()
         ? body.notes.trim()
         : null;
+    const rawPkg = Number(body?.packaging_charge);
+    const packagingCharge = Number.isFinite(rawPkg) && rawPkg > 0 ? Math.round(rawPkg * 100) / 100 : 0;
+    const notes = formatNotesWithPackaging(packagingCharge, rawNotes);
     const rawItems: OrderLineInput[] = Array.isArray(body?.items)
       ? body.items
       : [];
@@ -149,10 +153,11 @@ export async function POST(request: NextRequest) {
           vMap.set(v.id, pSize ? `${pName} (${pSize})` : pName);
         }
 
-        const orderTotal = rawItems.reduce(
+        const itemsTotal = rawItems.reduce(
           (s, it) => s + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0),
           0
         );
+        const orderTotal = itemsTotal + packagingCharge;
 
         const itemsSummary = rawItems
           .slice(0, 3)

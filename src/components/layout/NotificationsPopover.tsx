@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 
 import { createClient } from "@/lib/supabase/client";
 import { formatINR } from "@/lib/formatting/currency";
+import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { toast } from "sonner";
 
@@ -169,7 +170,7 @@ export function NotificationsPopover({
         // 3. Fetch live orders with meaningful customer, items, and total details
         const { data: orders } = await supabase
           .from("orders")
-          .select("id, order_number, status, created_at, customers(name, shop_name), order_items(quantity, unit_price, product_variants(name, products(name)))")
+          .select("id, order_number, status, notes, created_at, customers(name, shop_name), order_items(quantity, unit_price, product_variants(name, products(name)))")
           .order("created_at", { ascending: false })
           .limit(4);
 
@@ -177,10 +178,7 @@ export function NotificationsPopover({
           orders.forEach((ord: any) => {
             const custName = ord.customers?.shop_name || ord.customers?.name || "Customer";
             const ordItems = (ord.order_items as any[]) || [];
-            const total = ordItems.reduce(
-              (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
-              0
-            );
+            const { totalAmount: total } = computeOrderTotalWithPackaging(ordItems, ord.notes);
             const itemsSummary = ordItems
               .slice(0, 2)
               .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)

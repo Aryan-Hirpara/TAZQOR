@@ -24,6 +24,7 @@ import {
   getCustomerSecondaryLine,
   parseCustomerTypeAndNotes,
 } from "@/lib/customers/customer-category";
+import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 
 const ORDER_STATUSES = [
   { value: "draft", label: "Draft" },
@@ -191,10 +192,12 @@ export default function OrderDetailClient({ id }: { id: string }) {
   }
 
   const items = order.order_items || [];
-  const totalAmount = items.reduce(
-    (s: number, it: any) => s + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0),
-    0
-  );
+  const {
+    productsSubtotal,
+    packagingCharge,
+    totalAmount,
+    cleanNotes,
+  } = computeOrderTotalWithPackaging(items, order.notes);
   const cust = order.customers || {};
 
   return (
@@ -331,15 +334,18 @@ export default function OrderDetailClient({ id }: { id: string }) {
             </div>
             <p className="text-xs font-light text-neutral-500 mt-0.5">
               {items.length} line item(s)
+              {packagingCharge > 0
+                ? ` • Products ${formatINR(productsSubtotal)} + Pkg ${formatINR(packagingCharge)}`
+                : ""}
             </p>
           </div>
         </div>
 
         {/* Order Notes */}
-        {order.notes && (
+        {cleanNotes && (
           <div className="bg-white/55 backdrop-blur-xl rounded-[24px] p-5 border border-white/70">
             <span className="text-[11px] font-light text-neutral-500 block">Delivery Instructions / Notes</span>
-            <p className="text-xs text-neutral-800 mt-1">{order.notes}</p>
+            <p className="text-xs text-neutral-800 mt-1">{cleanNotes}</p>
           </div>
         )}
 
@@ -387,6 +393,34 @@ export default function OrderDetailClient({ id }: { id: string }) {
                   );
                 })}
               </tbody>
+              {packagingCharge > 0 && (
+                <tfoot className="bg-white/40 border-t border-white/70 text-xs">
+                  <tr>
+                    <td colSpan={3} className="py-2.5 px-6 text-right text-neutral-500 font-normal">
+                      Products Subtotal
+                    </td>
+                    <td className="py-2.5 px-6 text-right font-medium text-neutral-800 tabular-nums">
+                      {formatINR(productsSubtotal)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={3} className="py-2 px-6 text-right text-neutral-500 font-normal">
+                      General Packaging Charges
+                    </td>
+                    <td className="py-2 px-6 text-right font-medium text-neutral-900 tabular-nums">
+                      +{formatINR(packagingCharge)}
+                    </td>
+                  </tr>
+                  <tr className="border-t border-black/10">
+                    <td colSpan={3} className="py-3 px-6 text-right font-semibold text-neutral-900">
+                      Order Total
+                    </td>
+                    <td className="py-3 px-6 text-right font-semibold text-neutral-900 tabular-nums">
+                      {formatINR(totalAmount)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           )}
         </div>

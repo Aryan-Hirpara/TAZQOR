@@ -37,6 +37,7 @@ import {
 } from "@/lib/invoices/bill-format";
 import { loadTransparentSignatureDataUrl } from "@/lib/invoices/signature-ink";
 import { generateInvoicePdf } from "@/lib/invoices/pdf-generator";
+import { parsePackagingChargeAndNotes } from "@/lib/orders/order-packaging";
 
 type BillCopyMode = "digital" | "print";
 
@@ -196,6 +197,11 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
       const grandTotal = Number(invRow.grand_total) || 0;
       const taxTotal = Number(invRow.tax_total) || 0;
       const subtotal = Number(invRow.subtotal) || Math.max(0, grandTotal - taxTotal);
+      const { packagingCharge, cleanNotes } = parsePackagingChargeAndNotes(invRow.notes);
+      const productsSubtotal =
+        packagingCharge > 0
+          ? Math.max(0, Math.round((subtotal - packagingCharge) * 100) / 100)
+          : subtotal;
       const isFinalized = invRow.status === "finalized";
       const isCancelled = invRow.status === "cancelled";
 
@@ -234,7 +240,7 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
           invRow.place_of_supply || mergedCust.state || "—",
           bizSettings?.state_code
         ),
-        notes: invRow.notes || "",
+        notes: cleanNotes || "",
         business: {
           name: bizName,
           gstin: bizSettings?.gstin || snapBiz.gstin || "",
@@ -253,6 +259,8 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
           email: formattedCust.email,
         },
         items,
+        products_subtotal: productsSubtotal,
+        packaging_charge: packagingCharge,
         subtotal,
         discount_total: Number(invRow.discount_total) || 0,
         cgst_total: cgstTotal,
@@ -996,8 +1004,12 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
 
             <div className="w-full sm:w-72 space-y-2 text-xs">
               <div className="flex justify-between text-gray-600">
-                <span>Taxable Amount:</span>
-                <span className="font-semibold text-gray-900">{formatINR(invoice.subtotal)}</span>
+                <span>
+                  {invoice.packaging_charge > 0 ? "Products Subtotal:" : "Taxable Amount:"}
+                </span>
+                <span className="font-semibold text-gray-900">
+                  {formatINR(invoice.products_subtotal)}
+                </span>
               </div>
 
               {invoice.discount_total > 0 && (
@@ -1025,6 +1037,15 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
                     </div>
                   </>
                 )
+              )}
+
+              {invoice.packaging_charge > 0 && (
+                <div className="flex justify-between text-gray-700">
+                  <span>General Packaging:</span>
+                  <span className="font-semibold text-gray-900">
+                    +{formatINR(invoice.packaging_charge)}
+                  </span>
+                </div>
               )}
 
               <div className="flex justify-between text-neutral-600 text-[11px]">

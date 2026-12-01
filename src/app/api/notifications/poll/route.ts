@@ -10,6 +10,7 @@ import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { fetchGmailInbox } from "@/lib/mail/gmail";
 import { formatINR } from "@/lib/formatting/currency";
 import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
+import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -95,7 +96,7 @@ async function handlePoll(request: NextRequest) {
       const { data: undeliveredOrders } = await db
         .from("orders")
         .select(
-          "id, order_number, created_at, status, customers(name, shop_name), order_items(quantity, unit_price, product_variants(name, products(name)))"
+          "id, order_number, notes, created_at, status, customers(name, shop_name), order_items(quantity, unit_price, product_variants(name, products(name)))"
         )
         .eq("business_id", businessId)
         .in("status", ["confirmed", "processing", "dispatched"])
@@ -111,10 +112,7 @@ async function handlePoll(request: NextRequest) {
             const cust = ord.customers as any;
             const custName = cust?.shop_name || cust?.name || "Customer";
             const items = (ord.order_items as any[]) || [];
-            const total = items.reduce(
-              (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
-              0
-            );
+            const { totalAmount: total } = computeOrderTotalWithPackaging(items, (ord as any).notes);
             const itemsList = items
               .slice(0, 2)
               .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)

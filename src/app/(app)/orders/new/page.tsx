@@ -22,12 +22,13 @@ import { StyledSelect } from "@/components/ui/StyledSelect";
 import { CUSTOMER_CATEGORY_META } from "@/lib/customers/customer-category";
 import {
   type CategoryVariantLike,
-  computeCategoryEffectiveUnitPrice,
   computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   getCategoryVariantSellingPrice,
+  supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
+import { computeGeneralPackagingCharge } from "@/lib/orders/order-packaging";
 
 interface VariantOption extends CategoryVariantLike {
   variant_id: string;
@@ -43,8 +44,6 @@ interface OrderLine {
   unit_price: number;
   cost_price: number;
   stock_available: number;
-  take_packaging: boolean;
-  packaging_price: number | "";
 }
 
 function getCustomerOptionLabel(c: Customer): string {
@@ -64,6 +63,8 @@ export default function NewOrderPage() {
 
   const [customer, setCustomer] = useState("");
   const [notes, setNotes] = useState("");
+  const [takePackaging, setTakePackaging] = useState(false);
+  const [packagingChargeInput, setPackagingChargeInput] = useState<number | "">("");
   const [lines, setLines] = useState<OrderLine[]>([]);
 
   const selectedCustomerObj = useMemo(
@@ -135,8 +136,6 @@ export default function NewOrderPage() {
               unit_price: getCategoryVariantSellingPrice(first, initialCategory),
               cost_price: first.cost_price,
               stock_available: stockInfo.availableUnits,
-              take_packaging: false,
-              packaging_price: "",
             },
           ]);
         }
@@ -154,6 +153,11 @@ export default function NewOrderPage() {
     const nextCust = customerList.find((c) => c.id === newCustId);
     const nextCategory: CustomerCategory = nextCust?.type || "retailer";
     const nextEligible = filterVariantsForCustomerCategory(allVariants, nextCategory);
+
+    if (!supportsGeneralPackaging(nextCategory)) {
+      setTakePackaging(false);
+      setPackagingChargeInput("");
+    }
 
     if (nextEligible.length === 0) {
       setLines([]);
@@ -173,8 +177,6 @@ export default function NewOrderPage() {
             unit_price: getCategoryVariantSellingPrice(first, nextCategory),
             cost_price: first.cost_price,
             stock_available: stockInfo.availableUnits,
-            take_packaging: false,
-            packaging_price: "",
           },
         ];
       }
@@ -193,8 +195,6 @@ export default function NewOrderPage() {
           unit_price: getCategoryVariantSellingPrice(matched, nextCategory),
           cost_price: matched.cost_price,
           stock_available: stockInfo.availableUnits,
-          take_packaging: nextCategory === "retailer" ? line.take_packaging : false,
-          packaging_price: nextCategory === "retailer" ? line.packaging_price : "",
         };
       });
     });
@@ -217,8 +217,6 @@ export default function NewOrderPage() {
         unit_price: getCategoryVariantSellingPrice(picked, activeCategory),
         cost_price: picked.cost_price,
         stock_available: stockInfo.availableUnits,
-        take_packaging: false,
-        packaging_price: "",
       },
     ]);
   };
@@ -236,7 +234,6 @@ export default function NewOrderPage() {
       unit_price: getCategoryVariantSellingPrice(match, activeCategory),
       cost_price: match.cost_price,
       stock_available: stockInfo.availableUnits,
-      packaging_price: "",
     };
     setLines(copy);
   };
@@ -253,10 +250,11 @@ export default function NewOrderPage() {
     (acc, l) => acc + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0),
     0
   );
-  const packagingSubtotal = lines.reduce((acc, l) => {
-    if (activeCategory !== "retailer" || !l.take_packaging) return acc;
-    return acc + (Number(l.quantity) || 0) * Math.max(0, Number(l.packaging_price) || 0);
-  }, 0);
+  const packagingSubtotal = computeGeneralPackagingCharge({
+    category: activeCategory,
+    takePackaging,
+    packagingCharge: packagingChargeInput,
+  });
   const orderSubtotal = productsSubtotal + packagingSubtotal;
   const orderEstimatedCost = lines.reduce((acc, l) => acc + (Number(l.quantity) || 0) * (Number(l.cost_price) || 0), 0);
   const totalPacks = lines.reduce((acc, l) => acc + (Number(l.quantity) || 0), 0);
@@ -280,15 +278,11 @@ export default function NewOrderPage() {
           customer_id: customer,
           status: targetStatus,
           notes: notes || null,
+          packaging_charge: packagingSubtotal,
           items: lines.map((l) => ({
             product_variant_id: l.variant_id,
             quantity: l.quantity,
-            unit_price: computeCategoryEffectiveUnitPrice({
-              baseUnitPrice: l.unit_price,
-              category: activeCategory,
-              takePackaging: l.take_packaging,
-              packagingPricePerPack: Number(l.packaging_price) || 0,
-            }),
+            unit_price: Number(l.unit_price) || 0,
           })),
         }),
       });
@@ -459,14 +453,9 @@ export default function NewOrderPage() {
                 <div className="space-y-3">
                   {lines.map((line, idx) => {
                     const isOverStock = line.quantity > line.stock_available;
-                    const effectivePackRate = computeCategoryEffectiveUnitPrice({
-                      baseUnitPrice: line.unit_price,
-                      category: activeCategory,
-                      takePackaging: line.take_packaging,
-                      packagingPricePerPack: Number(line.packaging_price) || 0,
-                    });
-                    const lineTotal = (Number(line.quantity) || 0) * effectivePackRate;
-                    const unitMargin = effectivePackRate - (Number(line.cost_price) || 0);
+                    const packRate = Number(line.unit_price) || 0;
+                    const lineTotal = (Number(line.quantity) || 0) * packRate;
+                    const unitMargin = packRate - (Number(line.cost_price) || 0);
 
                     return (
                       <div
@@ -550,69 +539,6 @@ export default function NewOrderPage() {
                           </button>
                         </div>
 
-                        {/* Retailer Optional Packaging Charge */}
-                        {activeCategory === "retailer" && (
-                          <div className="sm:col-span-12 pt-2.5 border-t border-black/5 flex flex-wrap items-center justify-between gap-3">
-                            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                              <input
-                                type="checkbox"
-                                checked={line.take_packaging}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  const copy = [...lines];
-                                  copy[idx] = {
-                                    ...copy[idx],
-                                    take_packaging: checked,
-                                    packaging_price: checked ? copy[idx].packaging_price : "",
-                                  };
-                                  setLines(copy);
-                                }}
-                                className="w-3.5 h-3.5 rounded accent-black cursor-pointer"
-                              />
-                              <span className="text-xs font-medium text-neutral-800">
-                                Packaging Taken?
-                              </span>
-                              <span className="text-[11px] font-light text-neutral-500">
-                                {line.take_packaging
-                                  ? `Enter packaging price for ${line.pack_size}`
-                                  : "No packaging (uses list price directly)"}
-                              </span>
-                            </label>
-
-                            {line.take_packaging && (
-                              <div className="flex flex-wrap items-center gap-2.5">
-                                <div className="relative">
-                                  <span className="absolute left-3 top-2 text-xs text-neutral-400 select-none">
-                                    ₹
-                                  </span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    aria-label={`Packaging price for ${line.product_name} ${line.pack_size}`}
-                                    value={line.packaging_price}
-                                    onChange={(e) => {
-                                      const copy = [...lines];
-                                      copy[idx].packaging_price =
-                                        e.target.value === "" ? "" : Number(e.target.value);
-                                      setLines(copy);
-                                    }}
-                                    placeholder="Pkg / pack"
-                                    className="w-32 h-8 pl-6 pr-3 text-xs bg-white rounded-full border border-black/15 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
-                                  />
-                                </div>
-                                <span className="text-[11px] text-neutral-600 font-light tabular-nums">
-                                  {formatINR(line.unit_price)} +{" "}
-                                  {formatINR(Math.max(0, Number(line.packaging_price) || 0))} pkg ={" "}
-                                  <span className="font-semibold text-neutral-900">
-                                    {formatINR(effectivePackRate)}/pack
-                                  </span>
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
                         {/* Stock availability + category cost margin indicator */}
                         <div className="sm:col-span-12 text-xs flex flex-wrap items-center justify-between gap-2 pt-1">
                           {isOverStock ? (
@@ -645,12 +571,85 @@ export default function NewOrderPage() {
                       </div>
                     );
                   })}
+
+                  {/* General Packaging Option at end of product list (Retailer & Reseller) */}
+                  {supportsGeneralPackaging(activeCategory) && (
+                    <div className="p-4 rounded-2xl bg-white/70 border border-white/85 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium text-neutral-900">
+                            Packaging Option (General — Whole Order)
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/5 text-neutral-700">
+                            {categoryMeta.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-light text-neutral-500 mt-0.5">
+                          {takePackaging
+                            ? "Enter one-time packaging cost added once for all items in this order."
+                            : "No packaging taken — uses category list prices directly."}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <div className="flex items-center gap-1 p-1 bg-neutral-100/90 rounded-full border border-black/5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTakePackaging(false);
+                              setPackagingChargeInput("");
+                            }}
+                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
+                              !takePackaging
+                                ? "bg-black text-white font-medium"
+                                : "text-neutral-600 hover:text-black font-light"
+                            }`}
+                          >
+                            No Packaging
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTakePackaging(true)}
+                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
+                              takePackaging
+                                ? "bg-black text-[#D7FF00] font-medium"
+                                : "text-neutral-600 hover:text-black font-light"
+                            }`}
+                          >
+                            With Packaging
+                          </button>
+                        </div>
+
+                        {takePackaging && (
+                          <div className="relative">
+                            <span className="absolute left-3 top-2.5 text-xs text-neutral-400 select-none">
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              aria-label="General Packaging Cost"
+                              value={packagingChargeInput}
+                              onChange={(e) =>
+                                setPackagingChargeInput(
+                                  e.target.value === "" ? "" : Number(e.target.value)
+                                )
+                              }
+                              placeholder="Packaging cost"
+                              className="w-36 h-9 pl-6 pr-3 text-xs bg-white rounded-full border border-black/15 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* Total and Submit */}
-              <div className="pt-4 border-t border-white/40 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-                <div>
+              <div className="pt-4 border-t border-white/40 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+                <div className="min-w-0">
                   <span className="text-xs font-light text-neutral-500">
                     Estimated Bill Total ({categoryMeta.label} Rates):
                   </span>
@@ -669,12 +668,12 @@ export default function NewOrderPage() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5 shrink-0">
                   <button
                     type="button"
                     disabled={submitting || customerList.length === 0 || lines.length === 0}
                     onClick={() => void saveOrder("draft")}
-                    className="px-6 h-11 rounded-full bg-white/80 text-neutral-800 border border-black/10 text-xs font-medium flex items-center justify-center gap-2 hover:bg-white transition-all disabled:opacity-50 cursor-pointer"
+                    className="px-5 h-11 rounded-full bg-white/80 text-neutral-800 border border-black/10 text-xs font-medium flex items-center justify-center gap-2 hover:bg-white transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   >
                     <Save className="w-3.5 h-3.5" />
                     <span>Save as Draft</span>
@@ -683,7 +682,7 @@ export default function NewOrderPage() {
                   <button
                     type="submit"
                     disabled={submitting || customerList.length === 0 || lines.length === 0}
-                    className="px-8 h-11 rounded-full bg-black text-white text-xs sm:text-sm font-normal flex items-center justify-center gap-2 hover:bg-neutral-800 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+                    className="px-7 h-11 rounded-full bg-black text-white text-xs sm:text-sm font-normal flex items-center justify-center gap-2 hover:bg-neutral-800 active:scale-95 transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   >
                     <ShoppingCart className="w-4 h-4 text-[#D7FF00]" />
                     <span>{submitting ? "Booking Order..." : "Confirm & Book Order"}</span>

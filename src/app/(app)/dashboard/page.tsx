@@ -148,7 +148,7 @@ export default function DashboardPage() {
             .select("id, expense_date, vendor, description, amount, payment_method, receipt_url, created_at"),
           supabase
             .from("orders")
-            .select("id, order_number, status, created_at, customers(name, shop_name), order_items(quantity, unit_price)")
+            .select("id, order_number, status, notes, created_at, customers(name, shop_name), order_items(quantity, unit_price)")
             .neq("status", "cancelled")
             .order("created_at", { ascending: false })
             .limit(5),

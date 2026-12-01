@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   type CategoryVariantLike,
-  computeCategoryEffectiveUnitPrice,
   computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
@@ -9,6 +8,7 @@ import {
   getVariantCategory,
   isInternalStockVariant,
   parsePackLiters,
+  supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
 
 const LAUNDRY_VARIANTS: CategoryVariantLike[] = [
@@ -154,35 +154,9 @@ describe("variant category filtering and pricing", () => {
     expect(ret5LStock.availableUnits).toBe(4);
   });
 
-  it("computes retailer packaging price cleanly only when retailer takes packaging", () => {
-    // Retailer without packaging uses list price directly
-    expect(
-      computeCategoryEffectiveUnitPrice({
-        baseUnitPrice: 287,
-        category: "retailer",
-        takePackaging: false,
-        packagingPricePerPack: 15,
-      })
-    ).toBe(287);
-
-    // Retailer taking packaging adds manual packaging fee per pack
-    expect(
-      computeCategoryEffectiveUnitPrice({
-        baseUnitPrice: 287,
-        category: "retailer",
-        takePackaging: true,
-        packagingPricePerPack: 15,
-      })
-    ).toBe(302);
-
-    // Wholesaler & Reseller ignore retailer packaging toggle
-    expect(
-      computeCategoryEffectiveUnitPrice({
-        baseUnitPrice: 285,
-        category: "wholesaler",
-        takePackaging: true,
-        packagingPricePerPack: 15,
-      })
-    ).toBe(285);
+  it("identifies categories supporting general order-level packaging (Retailer and Reseller)", () => {
+    expect(supportsGeneralPackaging("retailer")).toBe(true);
+    expect(supportsGeneralPackaging("reseller")).toBe(true);
+    expect(supportsGeneralPackaging("wholesaler")).toBe(false);
   });
 });

@@ -266,5 +266,23 @@ describe("dashboard metrics & domain isolation", () => {
     expect(state.heroMonths[10].month).toBe("nov");
     expect(state.heroMonths[10].isActive).toBe(true);
   });
+
+  it("includes order-level general packaging charge in recent active order totals", () => {
+    const recent = summarizeRecentActiveOrders([
+      {
+        id: "ord-1",
+        order_number: "ORD-001",
+        status: "confirmed",
+        notes: "[Packaging: 55.00]\nDeliver in evening",
+        customers: { name: "Ravi Store", shop_name: "Ravi Mart" },
+        order_items: [
+          { quantity: 2, unit_price: 62 },
+          { quantity: 1, unit_price: 287 },
+        ],
+      },
+    ]);
+    expect(recent).toHaveLength(1);
+    expect(recent[0].totalAmount).toBe(466);
+  });
 });
 

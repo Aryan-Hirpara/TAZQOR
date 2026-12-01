@@ -32,6 +32,7 @@ import {
   type CustomerCategory,
   getCustomerSecondaryLine,
 } from "@/lib/customers/customer-category";
+import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 import { createClient } from "@/lib/supabase/client";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
@@ -153,7 +154,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
           .eq("customer_id", data.id),
         supabase
           .from("orders")
-          .select("id, order_number, created_at, status, order_items(id, quantity, unit_price, discount_percent)")
+          .select("id, order_number, created_at, status, notes, order_items(id, quantity, unit_price, discount_percent)")
           .eq("business_id", BUSINESS_ID)
           .eq("customer_id", data.id)
           .order("created_at", { ascending: false }),
@@ -204,12 +205,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
       setOrders(
         (ordData || []).map((ord: any) => {
           const items = Array.isArray(ord.order_items) ? ord.order_items : [];
-          const estTotal = items.reduce((sum: number, item: any) => {
-            const qty = Number(item.quantity) || 0;
-            const price = Number(item.unit_price) || 0;
-            const disc = Number(item.discount_percent) || 0;
-            return sum + qty * price * (1 - disc / 100);
-          }, 0);
+          const { totalAmount: estTotal } = computeOrderTotalWithPackaging(items, ord.notes);
           return {
             id: ord.id,
             order_number: ord.order_number,

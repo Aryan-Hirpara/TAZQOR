@@ -3,6 +3,7 @@ import { DailyBarItem } from "@/components/charts/DailyPillBarChart";
 import { MonthBarData } from "@/components/dashboard/HeroMonthBars";
 import { parseExpenseRow, RawExpenseDbRow } from "@/lib/expenses/expense-record";
 import { isComboPackCategoryName, parseComboRecipe } from "@/lib/products/combo-pack";
+import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 
 export type DashboardPeriod = "today" | "week" | "month" | "year";
 
@@ -80,6 +81,7 @@ export interface DashboardOrderRow {
   id: string;
   order_number: string;
   status?: string | null;
+  notes?: string | null;
   created_at?: string | null;
   customers?: { name?: string | null; shop_name?: string | null } | null;
   order_items?: Array<{ quantity?: number | string | null; unit_price?: number | string | null }> | null;
@@ -313,10 +315,7 @@ export function summarizeRecentActiveOrders(orders: DashboardOrderRow[]): Recent
       const custName = o.customers?.shop_name || o.customers?.name || "Customer";
       const items = o.order_items || [];
       const count = items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
-      const total = items.reduce(
-        (sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0),
-        0
-      );
+      const { totalAmount: total } = computeOrderTotalWithPackaging(items, o.notes);
       return {
         id: o.id,
         order_number: o.order_number,

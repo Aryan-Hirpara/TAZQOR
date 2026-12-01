@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { formatINR } from "@/lib/formatting/currency";
 import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
+import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
 
     const { data: staleOrders } = await db
       .from("orders")
-      .select("id, order_number, created_at, status, customers(name, shop_name), order_items(quantity, unit_price)")
+      .select("id, order_number, notes, created_at, status, customers(name, shop_name), order_items(quantity, unit_price)")
       .eq("business_id", BUSINESS_ID)
       .in("status", ["confirmed", "processing", "dispatched"])
       .lt("updated_at", cutoff)
@@ -50,9 +51,9 @@ export async function GET(request: Request) {
     const count = staleOrders.length;
     const first = staleOrders[0];
     const custName = (first.customers as any)?.shop_name || (first.customers as any)?.name || "Customer";
-    const orderTotal = ((first.order_items as any[]) || []).reduce(
-      (s: number, it: any) => s + Number(it.quantity) * Number(it.unit_price),
-      0
+    const { totalAmount: orderTotal } = computeOrderTotalWithPackaging(
+      (first.order_items as any[]) || [],
+      (first as any).notes
     );
 
     let title = "";

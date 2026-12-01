@@ -10,6 +10,10 @@ import {
   type AllocationVariantMeta,
   allocateOrderDeliveryStock,
 } from "@/lib/orders/order-stock-allocation";
+import {
+  formatNotesWithPackaging,
+  parsePackagingChargeAndNotes,
+} from "@/lib/orders/order-packaging";
 
 // ============================================================
 // DELETE — permanently delete order + recover stock
@@ -93,7 +97,7 @@ export async function PATCH(
     // Fetch order with its items
     const { data: order, error: ordErr } = await auth.db
       .from("orders")
-      .select("id, order_number, status, delivery_stock_deducted, customer_id, order_items(id, product_variant_id, quantity, unit_price, discount_percent)")
+      .select("id, order_number, status, delivery_stock_deducted, customer_id, notes, order_items(id, product_variant_id, quantity, unit_price, discount_percent)")
       .eq("id", orderId)
       .eq("business_id", businessId)
       .maybeSingle();
@@ -106,6 +110,7 @@ export async function PATCH(
     }
 
     const previousStatus: string = order.status;
+    const { packagingCharge, cleanNotes } = parsePackagingChargeAndNotes((order as any).notes);
 
     // No-op guard
     if (previousStatus === newStatus) {
@@ -334,7 +339,7 @@ export async function PATCH(
           );
           const invoiceMode = isGstReady ? "gst" : "non_gst";
 
-          // Calculate totals from order items
+          // Calculate totals from order items + order-level general packaging
           const lineSubtotals = orderItems.map((it) => {
             const lineBase = Number(it.quantity) * Number(it.unit_price);
             const afterDiscount = lineBase * (1 - (Number(it.discount_percent) || 0) / 100);
@@ -343,7 +348,8 @@ export async function PATCH(
               line_total: Number(afterDiscount.toFixed(2)),
             };
           });
-          const subtotal = lineSubtotals.reduce((s, l) => s + l.line_subtotal, 0);
+          const itemsSubtotal = lineSubtotals.reduce((s, l) => s + l.line_subtotal, 0);
+          const subtotal = itemsSubtotal + packagingCharge;
           const grandTotal = subtotal;
           const today = new Date().toISOString().split("T")[0];
 
@@ -370,7 +376,7 @@ export async function PATCH(
               round_off: 0,
               grand_total: Number(grandTotal.toFixed(2)),
               status: "draft",
-              notes: null,
+              notes: formatNotesWithPackaging(packagingCharge, cleanNotes),
             })
             .select("id, invoice_number, status")
             .single();
@@ -419,10 +425,11 @@ export async function PATCH(
               .maybeSingle();
             const custName = custRow?.shop_name || custRow?.name || "Customer";
 
-            const orderTotal = (orderItems || []).reduce(
-              (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
-              0
-            );
+            const orderTotal =
+              (orderItems || []).reduce(
+                (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
+                0
+              ) + packagingCharge;
             const itemsSummary = (orderItems || [])
               .slice(0, 2)
               .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
@@ -566,10 +573,11 @@ export async function PATCH(
             .eq("order_id", orderId);
 
           const itemsList = ordItems || [];
-          const orderTotal = itemsList.reduce(
-            (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
-            0
-          );
+          const orderTotal =
+            itemsList.reduce(
+              (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
+              0
+            ) + packagingCharge;
           const itemsSummary = itemsList
             .slice(0, 2)
             .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)

@@ -223,20 +223,10 @@ export function findMatchingVariantForCategory<T extends CategoryVariantLike>(
 }
 
 /**
- * Computes effective per-pack unit price for an order or invoice line.
- * Retailers default to Without Packaging (WOP) list price, unless they take
- * packaging — in which case the manually entered packaging price per pack is added.
+ * Only Retailers and Resellers buy at Without Packaging (WOP) base rates and
+ * therefore support the optional order-level general packaging charge.
+ * Wholesaler rates already include packaging.
  */
-export function computeCategoryEffectiveUnitPrice(input: {
-  baseUnitPrice: number;
-  category: CustomerCategory;
-  takePackaging?: boolean;
-  packagingPricePerPack?: number;
-}): number {
-  const base = Math.max(0, Number(input.baseUnitPrice) || 0);
-  if (input.category !== "retailer" || !input.takePackaging) {
-    return Number(base.toFixed(2));
-  }
-  const pkg = Math.max(0, Number(input.packagingPricePerPack) || 0);
-  return Number((base + pkg).toFixed(2));
+export function supportsGeneralPackaging(category: CustomerCategory): boolean {
+  return category === "retailer" || category === "reseller";
 }

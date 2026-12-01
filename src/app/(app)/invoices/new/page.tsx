@@ -28,12 +28,18 @@ import {
 import { CUSTOMER_CATEGORY_META } from "@/lib/customers/customer-category";
 import {
   type CategoryVariantLike,
-  computeCategoryEffectiveUnitPrice,
   computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   getCategoryVariantSellingPrice,
+  supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
+import {
+  applyPackagingChargeToInvoiceTotals,
+  computeGeneralPackagingCharge,
+  formatNotesWithPackaging,
+  parsePackagingChargeAndNotes,
+} from "@/lib/orders/order-packaging";
 
 interface VariantOption extends CategoryVariantLike {
   variant_id: string;
@@ -48,8 +54,6 @@ interface VariantOption extends CategoryVariantLike {
 interface BillLineItem extends VariantOption {
   quantity: number;
   discount_percent: number;
-  take_packaging: boolean;
-  packaging_price: number | "";
 }
 
 function getDefaultDates() {
@@ -95,6 +99,8 @@ function NewInvoiceForm() {
   const [isInterState, setIsInterState] = useState(false);
   const [roundOffEnabled, setRoundOffEnabled] = useState(true);
   const [notes, setNotes] = useState("");
+  const [takePackaging, setTakePackaging] = useState(false);
+  const [packagingChargeInput, setPackagingChargeInput] = useState<number | "">("");
   const [paymentStatus, setPaymentStatus] = useState<"unpaid" | "paid">("unpaid");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [paymentAmountOverride, setPaymentAmountOverride] = useState<string | null>(null);
@@ -167,13 +173,24 @@ function NewInvoiceForm() {
         if (initialOrderId) {
           const { data: ord } = await supabase
             .from("orders")
-            .select("id, order_number, customer_id, order_items(*)")
+            .select("id, order_number, customer_id, notes, order_items(*)")
             .eq("id", initialOrderId)
             .maybeSingle();
 
           if (ord) {
             setCustomer(ord.customer_id);
             setSourceOrderId(ord.id);
+            const ordCustCat: CustomerCategory =
+              custs.find((c) => c.id === ord.customer_id)?.type || "retailer";
+            const { packagingCharge } = parsePackagingChargeAndNotes(ord.notes);
+            if (packagingCharge > 0 && supportsGeneralPackaging(ordCustCat)) {
+              setTakePackaging(true);
+              setPackagingChargeInput(packagingCharge);
+            } else {
+              setTakePackaging(false);
+              setPackagingChargeInput("");
+            }
+
             const loadedLines: BillLineItem[] = (ord.order_items || [])
               .map((it: any) => {
                 const matched = resolvedVariants.find((v) => v.variant_id === it.product_variant_id);
@@ -183,8 +200,6 @@ function NewInvoiceForm() {
                   quantity: Number(it.quantity) || 1,
                   unit_price: Number(it.unit_price) || matched.unit_price,
                   discount_percent: 0,
-                  take_packaging: false,
-                  packaging_price: "",
                 };
               })
               .filter(Boolean) as BillLineItem[];
@@ -213,8 +228,6 @@ function NewInvoiceForm() {
               unit_price: getCategoryVariantSellingPrice(first, initialCat),
               quantity: 1,
               discount_percent: 0,
-              take_packaging: false,
-              packaging_price: "",
             },
           ]);
         }
@@ -237,7 +250,7 @@ function NewInvoiceForm() {
         const supabase = createClient();
         const { data: ords } = await supabase
           .from("orders")
-          .select("id, order_number, created_at, status, order_items(id, quantity, unit_price, product_variant_id)")
+          .select("id, order_number, notes, created_at, status, order_items(id, quantity, unit_price, product_variant_id)")
           .eq("customer_id", customer)
           .neq("status", "cancelled")
           .order("created_at", { ascending: false })
@@ -266,8 +279,6 @@ function NewInvoiceForm() {
           quantity: Number(it.quantity) || 1,
           unit_price: Number(it.unit_price) || matched.unit_price,
           discount_percent: 0,
-          take_packaging: false,
-          packaging_price: "",
         };
       })
       .filter(Boolean) as BillLineItem[];
@@ -275,6 +286,14 @@ function NewInvoiceForm() {
     if (newLines.length === 0) {
       toast.error("Products from this order are no longer active in catalog.");
       return;
+    }
+    const { packagingCharge } = parsePackagingChargeAndNotes(ord.notes);
+    if (packagingCharge > 0 && supportsGeneralPackaging(activeCategory)) {
+      setTakePackaging(true);
+      setPackagingChargeInput(packagingCharge);
+    } else {
+      setTakePackaging(false);
+      setPackagingChargeInput("");
     }
     setSourceOrderId(ord.id);
     setLines(newLines);
@@ -285,6 +304,10 @@ function NewInvoiceForm() {
     setCustomer(newCustId);
     const nextCust = customerList.find((c) => c.id === newCustId);
     const nextCat: CustomerCategory = nextCust?.type || "retailer";
+    if (!supportsGeneralPackaging(nextCat)) {
+      setTakePackaging(false);
+      setPackagingChargeInput("");
+    }
     const nextEligible = filterVariantsForCustomerCategory(variants, nextCat);
     if (nextEligible.length === 0) {
       setLines([]);
@@ -299,8 +322,6 @@ function NewInvoiceForm() {
           ...line,
           ...matched,
           unit_price: getCategoryVariantSellingPrice(matched, nextCat),
-          take_packaging: nextCat === "retailer" ? line.take_packaging : false,
-          packaging_price: nextCat === "retailer" ? line.packaging_price : "",
         };
       })
     );
@@ -314,30 +335,42 @@ function NewInvoiceForm() {
       ...copy[idx],
       ...match,
       unit_price: getCategoryVariantSellingPrice(match, activeCategory),
-      packaging_price: "",
     };
     setLines(copy);
   };
 
+  const effectivePackagingCharge = useMemo(
+    () =>
+      computeGeneralPackagingCharge({
+        category: activeCategory,
+        takePackaging,
+        packagingCharge: packagingChargeInput,
+      }),
+    [activeCategory, takePackaging, packagingChargeInput]
+  );
+
   const calculationInputs: LineItemCalculationInput[] = useMemo(() => {
     return lines.map((l) => ({
       quantity: l.quantity,
-      unitPrice: computeCategoryEffectiveUnitPrice({
-        baseUnitPrice: l.unit_price,
-        category: activeCategory,
-        takePackaging: l.take_packaging,
-        packagingPricePerPack: Number(l.packaging_price) || 0,
-      }),
+      unitPrice: Number(l.unit_price) || 0,
       discountPercent: l.discount_percent,
       taxRatePercent: mode === "gst" ? l.tax_rate : 0,
       isTaxInclusive: false,
       isInterState,
     }));
-  }, [lines, activeCategory, mode, isInterState]);
+  }, [lines, mode, isInterState]);
 
-  const invoiceTotals = useMemo(() => {
+  const itemTotals = useMemo(() => {
     return calculateInvoice(calculationInputs, roundOffEnabled);
   }, [calculationInputs, roundOffEnabled]);
+
+  const invoiceTotals = useMemo(() => {
+    return applyPackagingChargeToInvoiceTotals(
+      itemTotals,
+      effectivePackagingCharge,
+      roundOffEnabled
+    );
+  }, [itemTotals, effectivePackagingCharge, roundOffEnabled]);
 
   const addLine = () => {
     if (eligibleVariants.length === 0) {
@@ -352,8 +385,6 @@ function NewInvoiceForm() {
         unit_price: getCategoryVariantSellingPrice(nextVariant, activeCategory),
         quantity: 1,
         discount_percent: 0,
-        take_packaging: false,
-        packaging_price: "",
       },
     ]);
   };
@@ -415,7 +446,7 @@ function NewInvoiceForm() {
           round_off: invoiceTotals.roundOff,
           grand_total: invoiceTotals.grandTotal,
           status: "draft",
-          notes: notes || null,
+          notes: formatNotesWithPackaging(effectivePackagingCharge, notes),
         })
         .select()
         .single();
@@ -434,12 +465,7 @@ function NewInvoiceForm() {
           sku_snapshot: l.sku || null,
           hsn_snapshot: l.hsn || null,
           quantity: l.quantity,
-          unit_price: computeCategoryEffectiveUnitPrice({
-            baseUnitPrice: l.unit_price,
-            category: activeCategory,
-            takePackaging: l.take_packaging,
-            packagingPricePerPack: Number(l.packaging_price) || 0,
-          }),
+          unit_price: Number(l.unit_price) || 0,
           discount_percent: l.discount_percent,
           tax_rate: mode === "gst" ? l.tax_rate : 0,
           cgst_rate: calc?.cgstRate || 0,
@@ -887,76 +913,6 @@ function NewInvoiceForm() {
                           </div>
                         </div>
 
-                        {activeCategory === "retailer" && !sourceOrderId && (
-                          <div className="pt-2.5 border-t border-black/5 flex flex-wrap items-center justify-between gap-3">
-                            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                              <input
-                                type="checkbox"
-                                checked={line.take_packaging}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  const copy = [...lines];
-                                  copy[idx] = {
-                                    ...copy[idx],
-                                    take_packaging: checked,
-                                    packaging_price: checked ? copy[idx].packaging_price : "",
-                                  };
-                                  setLines(copy);
-                                }}
-                                className="w-3.5 h-3.5 rounded accent-black cursor-pointer"
-                              />
-                              <span className="text-xs font-medium text-neutral-800">
-                                Packaging Taken?
-                              </span>
-                              <span className="text-[11px] font-light text-neutral-500">
-                                {line.take_packaging
-                                  ? `Enter packaging price for ${line.pack_size}`
-                                  : "No packaging (uses list price directly)"}
-                              </span>
-                            </label>
-
-                            {line.take_packaging && (
-                              <div className="flex flex-wrap items-center gap-2.5">
-                                <div className="relative">
-                                  <span className="absolute left-3 top-2 text-xs text-neutral-400 select-none">
-                                    ₹
-                                  </span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    aria-label={`Packaging price for ${line.prod_name} ${line.pack_size}`}
-                                    value={line.packaging_price}
-                                    onChange={(e) => {
-                                      const copy = [...lines];
-                                      copy[idx].packaging_price =
-                                        e.target.value === "" ? "" : Number(e.target.value);
-                                      setLines(copy);
-                                    }}
-                                    placeholder="Pkg / pack"
-                                    className="w-32 h-8 pl-6 pr-3 text-xs bg-white rounded-full border border-black/15 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
-                                  />
-                                </div>
-                                <span className="text-[11px] text-neutral-600 font-light tabular-nums">
-                                  {formatINR(line.unit_price)} +{" "}
-                                  {formatINR(Math.max(0, Number(line.packaging_price) || 0))} pkg ={" "}
-                                  <span className="font-semibold text-neutral-900">
-                                    {formatINR(
-                                      computeCategoryEffectiveUnitPrice({
-                                        baseUnitPrice: line.unit_price,
-                                        category: activeCategory,
-                                        takePackaging: line.take_packaging,
-                                        packagingPricePerPack: Number(line.packaging_price) || 0,
-                                      })
-                                    )}
-                                    /pack
-                                  </span>
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
                         <div className="flex flex-wrap items-center gap-4 text-[11px] pt-2 border-t border-neutral-200/60 text-neutral-600 font-light">
                           {mode === "gst" && res && (
                             <>
@@ -1008,6 +964,79 @@ function NewInvoiceForm() {
                       </div>
                     );
                   })}
+
+                  {/* General Packaging Option at end of product list (Retailer & Reseller) */}
+                  {supportsGeneralPackaging(activeCategory) && (
+                    <div className="p-4 rounded-2xl bg-white/75 border border-white/85 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium text-neutral-900">
+                            Packaging Option (General — Whole Bill)
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/5 text-neutral-700">
+                            {CUSTOMER_CATEGORY_META[activeCategory].label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-light text-neutral-500 mt-0.5">
+                          {takePackaging
+                            ? "Enter one-time packaging cost added once for the whole bill."
+                            : "No packaging taken — uses category list prices directly."}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <div className="flex items-center gap-1 p-1 bg-neutral-100/90 rounded-full border border-black/5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTakePackaging(false);
+                              setPackagingChargeInput("");
+                            }}
+                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
+                              !takePackaging
+                                ? "bg-black text-white font-medium"
+                                : "text-neutral-600 hover:text-black font-light"
+                            }`}
+                          >
+                            No Packaging
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTakePackaging(true)}
+                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
+                              takePackaging
+                                ? "bg-black text-[#D7FF00] font-medium"
+                                : "text-neutral-600 hover:text-black font-light"
+                            }`}
+                          >
+                            With Packaging
+                          </button>
+                        </div>
+
+                        {takePackaging && (
+                          <div className="relative">
+                            <span className="absolute left-3 top-2.5 text-xs text-neutral-400 select-none">
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              aria-label="General Packaging Cost"
+                              value={packagingChargeInput}
+                              onChange={(e) =>
+                                setPackagingChargeInput(
+                                  e.target.value === "" ? "" : Number(e.target.value)
+                                )
+                              }
+                              placeholder="Packaging cost"
+                              className="w-36 h-9 pl-6 pr-3 text-xs bg-white rounded-full border border-black/15 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1146,9 +1175,11 @@ function NewInvoiceForm() {
 
                 <div className="w-full sm:w-72 bg-white/70 p-4 rounded-2xl border border-white/80 space-y-2.5 text-xs">
                   <div className="flex justify-between text-neutral-600">
-                    <span>Taxable Subtotal:</span>
+                    <span>
+                      {invoiceTotals.packagingCharge > 0 ? "Products Subtotal:" : "Taxable Subtotal:"}
+                    </span>
                     <span className="font-semibold text-neutral-900">
-                      {formatINR(invoiceTotals.subtotal)}
+                      {formatINR(invoiceTotals.productsSubtotal)}
                     </span>
                   </div>
 
@@ -1185,6 +1216,15 @@ function NewInvoiceForm() {
                         </span>
                       </div>
                     )
+                  )}
+
+                  {invoiceTotals.packagingCharge > 0 && (
+                    <div className="flex justify-between text-neutral-700">
+                      <span>General Packaging:</span>
+                      <span className="font-semibold text-neutral-900">
+                        +{formatINR(invoiceTotals.packagingCharge)}
+                      </span>
+                    </div>
                   )}
 
                   {roundOffEnabled && (

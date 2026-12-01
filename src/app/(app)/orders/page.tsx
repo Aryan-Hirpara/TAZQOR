@@ -24,6 +24,7 @@ import {
   type CustomerCategory,
   parseCustomerTypeAndNotes,
 } from "@/lib/customers/customer-category";
+import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 
 interface ExtendedOrderRecord extends OrderRecord {
   rawStatus: string;
@@ -73,13 +74,17 @@ export default function OrdersPage() {
             (s: number, it: any) => s + (Number(it.quantity) || 0),
             0
           );
+          const { packagingCharge, totalAmount: orderTotal, cleanNotes } =
+            computeOrderTotalWithPackaging(o.order_items, o.notes);
+          const pkgSuffix = packagingCharge > 0 ? ` • +Pkg ${formatINR(packagingCharge)}` : "";
           const itemsSummary =
-            o.notes || (itemCount > 0 ? `${itemCount} line(s) • ${totalUnits} units` : "No items");
-          const orderTotal =
-            (o.order_items || []).reduce(
-              (sum: number, it: any) => sum + (Number(it.unit_price) * Number(it.quantity) || 0),
-              0
-            ) || 0;
+            (cleanNotes
+              ? `${cleanNotes}${pkgSuffix}`
+              : itemCount > 0
+              ? `${itemCount} line(s) • ${totalUnits} units${pkgSuffix}`
+              : packagingCharge > 0
+              ? `Packaging ${formatINR(packagingCharge)}`
+              : "No items");
 
           return {
             id: o.id,
