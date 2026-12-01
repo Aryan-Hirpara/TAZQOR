@@ -18,12 +18,20 @@ import {
   Pencil,
   X,
   Save,
+  Store,
+  User,
+  Handshake,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { formatINR } from "@/lib/formatting/currency";
 import { getCustomerById, deleteCustomer, updateCustomer, Customer } from "@/lib/services/customers";
+import {
+  CUSTOMER_CATEGORY_META,
+  type CustomerCategory,
+  getCustomerSecondaryLine,
+} from "@/lib/customers/customer-category";
 import { createClient } from "@/lib/supabase/client";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
@@ -81,14 +89,31 @@ export default function CustomerDetailClient({ id }: { id: string }) {
   // Edit modal state
   const [editOpen, setEditOpen] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
-  const [editForm, setEditForm] = useState({
+  const [editForm, setEditForm] = useState<{
+    name: string;
+    shop_name: string;
+    contact_person: string;
+    customer_code: string;
+    phone: string;
+    whatsapp: string;
+    email: string;
+    type: CustomerCategory;
+    billing_address: string;
+    delivery_address: string;
+    city: string;
+    district: string;
+    state: string;
+    pin: string;
+    notes: string;
+  }>({
     name: "",
     shop_name: "",
     contact_person: "",
+    customer_code: "",
     phone: "",
     whatsapp: "",
     email: "",
-    type: "grocery",
+    type: "retailer",
     billing_address: "",
     delivery_address: "",
     city: "",
@@ -249,12 +274,13 @@ export default function CustomerDetailClient({ id }: { id: string }) {
     if (!customer) return;
     setEditForm({
       name: customer.name || "",
-      shop_name: customer.shop_name || "",
+      shop_name: customer.raw_shop_name || "",
       contact_person: customer.contact_person || "",
+      customer_code: customer.customer_code || "",
       phone: customer.phone || "",
       whatsapp: customer.whatsapp || "",
       email: customer.email || "",
-      type: customer.type || "grocery",
+      type: customer.type || "retailer",
       billing_address: customer.billing_address || "",
       delivery_address: customer.delivery_address || "",
       city: customer.city || "",
@@ -269,10 +295,57 @@ export default function CustomerDetailClient({ id }: { id: string }) {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customer) return;
-    if (!editForm.name.trim()) { toast.error("Customer name is required"); return; }
-    if (!editForm.phone.trim()) { toast.error("Phone number is required"); return; }
+    if (editForm.type === "wholesaler" && !editForm.shop_name.trim()) {
+      toast.error("Firm / shop name is required for a Wholesaler");
+      return;
+    }
+    if (!editForm.name.trim()) {
+      toast.error("Customer name is required");
+      return;
+    }
+    if (!editForm.phone.trim()) {
+      toast.error("Phone number is required");
+      return;
+    }
+
+    const switchedCategory = customer.type !== editForm.type;
+    const payload: Partial<Customer> = {
+      name: editForm.name,
+      phone: editForm.phone,
+      whatsapp: editForm.whatsapp,
+      type: editForm.type,
+      delivery_address: editForm.delivery_address,
+      city: editForm.city,
+      district: editForm.district,
+      state: editForm.state,
+      pin: editForm.pin,
+      notes: editForm.notes,
+    };
+
+    if (editForm.type === "wholesaler") {
+      payload.shop_name = editForm.shop_name;
+      payload.contact_person = editForm.contact_person;
+      payload.customer_code = editForm.customer_code;
+      payload.email = editForm.email;
+      payload.billing_address = editForm.billing_address;
+    } else if (editForm.type === "reseller") {
+      payload.shop_name = editForm.shop_name;
+      payload.email = editForm.email;
+      payload.contact_person = "";
+      payload.customer_code = "";
+      payload.billing_address = "";
+    } else {
+      payload.shop_name = "";
+      payload.contact_person = "";
+      payload.customer_code = "";
+      payload.billing_address = "";
+      if (switchedCategory) {
+        payload.email = "";
+      }
+    }
+
     setEditSaving(true);
-    const res = await updateCustomer(customer.id, editForm as any);
+    const res = await updateCustomer(customer.id, payload);
     setEditSaving(false);
     if (!res.success) {
       toast.error(res.error || "Failed to save changes");
@@ -309,12 +382,14 @@ export default function CustomerDetailClient({ id }: { id: string }) {
   const formattedLocation = [customer.city, customer.state, customer.pin]
     .filter(Boolean)
     .join(", ");
+  const secondaryLine = getCustomerSecondaryLine(customer);
+  const categoryMeta = CUSTOMER_CATEGORY_META[customer.type];
 
   return (
     <div className="min-h-screen pb-12">
       <TopHeader
         title={customer.name}
-        subtitle={`${customer.shop_name}${customer.customer_code ? ` • ${customer.customer_code}` : ""}`}
+        subtitle={`${secondaryLine}${customer.customer_code ? ` • ${customer.customer_code}` : ""}`}
       />
 
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
@@ -368,16 +443,16 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                 <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 capitalize">
                   {customer.status}
                 </span>
-                <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 capitalize">
-                  {customer.type}
+                <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800">
+                  {categoryMeta.label} • {categoryMeta.packagingTag}
                 </span>
               </div>
               <h2 className="text-2xl sm:text-3xl font-semibold text-neutral-900 tracking-tight break-words">
                 {customer.name}
               </h2>
               <p className="text-sm font-light text-neutral-500 break-words">
-                {customer.shop_name}
-                {customer.contact_person ? (
+                {secondaryLine}
+                {customer.type === "wholesaler" && customer.contact_person ? (
                   <>
                     {" "}• Contact:{" "}
                     <span className="text-neutral-900 font-normal">{customer.contact_person}</span>
@@ -393,13 +468,13 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                   className="flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-black text-white text-xs font-normal hover:scale-105 active:scale-95 transition-all shadow-sm"
                 >
                   <Phone className="w-3.5 h-3.5 text-[#E0FE52]" />
-                  <span>Call Store</span>
+                  <span>{customer.type === "wholesaler" ? "Call Store" : "Call"}</span>
                 </a>
               )}
 
               {(customer.whatsapp || customer.phone) && (
                 <a
-                  href={`https://wa.me/${(customer.whatsapp || customer.phone || "").replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hello ${customer.contact_person || customer.shop_name}!`)}`}
+                  href={`https://wa.me/${(customer.whatsapp || customer.phone || "").replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hello ${customer.contact_person || customer.raw_shop_name || customer.name}!`)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-emerald-600 text-white text-xs font-normal hover:bg-emerald-700 hover:scale-105 active:scale-95 transition-all shadow-sm"
@@ -484,12 +559,25 @@ export default function CustomerDetailClient({ id }: { id: string }) {
           {/* Address & Operational Notes */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 text-xs text-gray-600">
             <div className="space-y-1">
-              <span className="font-bold text-gray-900 block">Delivery Address:</span>
+              <span className="font-bold text-gray-900 block">
+                {customer.type === "wholesaler"
+                  ? "Shop / Warehouse Address:"
+                  : customer.type === "reseller"
+                  ? "Dispatch / Drop-off Address:"
+                  : "Delivery Address:"}
+              </span>
               <p>{customer.delivery_address || customer.billing_address || "No address entered"}</p>
+              {customer.type === "wholesaler" &&
+                customer.billing_address &&
+                customer.billing_address !== customer.delivery_address && (
+                  <p className="text-[11px] text-neutral-500">
+                    Billing: {customer.billing_address}
+                  </p>
+                )}
               {formattedLocation && <p>{formattedLocation}</p>}
             </div>
             <div className="space-y-1">
-              <span className="font-bold text-gray-900 block">Owner Notes:</span>
+              <span className="font-bold text-gray-900 block">Notes:</span>
               <p className="italic text-gray-500">{customer.notes || "No special instructions recorded."}</p>
             </div>
           </div>
@@ -719,101 +807,213 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                   <Pencil className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-neutral-900">Edit Customer Details</h3>
-                  <p className="text-[11px] text-neutral-500 font-light">Update contact, address, or business info</p>
+                  <h3 className="text-sm font-semibold text-neutral-900">
+                    Edit {CUSTOMER_CATEGORY_META[editForm.type].label} Details
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 font-light">
+                    {CUSTOMER_CATEGORY_META[editForm.type].description}
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setEditOpen(false)}
-                className="w-7 h-7 rounded-full text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 flex items-center justify-center transition-colors"
+                className="w-7 h-7 rounded-full text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 flex items-center justify-center transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="flex-1 overflow-y-auto p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleSaveEdit} className="flex-1 flex flex-col min-h-0">
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {/* Category Switcher inside Edit Modal */}
+              <div>
+                <span className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Customer Category
+                </span>
+                <div className="grid grid-cols-3 gap-1.5 p-1 bg-neutral-100 rounded-full">
+                  {(
+                    [
+                      { key: "wholesaler" as const, label: "Wholesaler", Icon: Store },
+                      { key: "retailer" as const, label: "Retailer", Icon: User },
+                      { key: "reseller" as const, label: "Reseller", Icon: Handshake },
+                    ] as const
+                  ).map(({ key, label, Icon }) => {
+                    const active = editForm.type === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setEditForm((prev) => ({ ...prev, type: key }))}
+                        className={`flex items-center justify-center gap-1.5 h-9 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                          active
+                            ? "bg-black text-white shadow-sm"
+                            : "text-neutral-600 hover:text-neutral-900"
+                        }`}
+                      >
+                        <Icon
+                          className={`w-3.5 h-3.5 ${active ? "text-[#E0FE52]" : "text-neutral-500"}`}
+                        />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {editForm.type === "wholesaler" && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-neutral-700">
+                        Shop / Firm Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editForm.shop_name}
+                        onChange={(e) =>
+                          setEditForm((prev) => ({ ...prev, shop_name: e.target.value }))
+                        }
+                        placeholder="e.g. Shreeji Trading Co."
+                        className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-neutral-700">
+                        Account / Billing Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editForm.name}
+                        onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
+                        placeholder="Billing or proprietor name"
+                        className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-neutral-700">
+                        Contact Person
+                      </label>
+                      <input
+                        type="text"
+                        value={editForm.contact_person}
+                        onChange={(e) =>
+                          setEditForm((prev) => ({ ...prev, contact_person: e.target.value }))
+                        }
+                        placeholder="Store manager name"
+                        className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-neutral-700">
+                        GSTIN / Party Code
+                      </label>
+                      <input
+                        type="text"
+                        value={editForm.customer_code}
+                        onChange={(e) =>
+                          setEditForm((prev) => ({
+                            ...prev,
+                            customer_code: e.target.value.toUpperCase(),
+                          }))
+                        }
+                        placeholder="e.g. 24AABCU9603R1ZM"
+                        className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {editForm.type === "retailer" && (
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-neutral-700">Owner Name *</label>
+                  <label className="text-xs font-medium text-neutral-700">
+                    Customer Full Name *
+                  </label>
                   <input
                     type="text"
                     required
                     value={editForm.name}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    placeholder="e.g. Rohan Patel"
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-neutral-700">Shop / Business Name</label>
-                  <input
-                    type="text"
-                    value={editForm.shop_name}
-                    onChange={(e) => setEditForm((prev) => ({ ...prev, shop_name: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
-                  />
+              )}
+
+              {editForm.type === "reseller" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-neutral-700">
+                      Reseller Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editForm.name}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
+                      placeholder="e.g. Maheshbhai Desai"
+                      className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-neutral-700">
+                      Reselling / Brand Name
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.shop_name}
+                      onChange={(e) =>
+                        setEditForm((prev) => ({ ...prev, shop_name: e.target.value }))
+                      }
+                      placeholder="Optional brand name"
+                      className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-neutral-700">Phone *</label>
+                  <label className="text-xs font-medium text-neutral-700">Primary Phone *</label>
                   <input
                     type="tel"
                     required
                     value={editForm.phone}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, phone: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-neutral-700">WhatsApp</label>
+                  <label className="text-xs font-medium text-neutral-700">WhatsApp Number</label>
                   <input
                     type="tel"
                     value={editForm.whatsapp}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, whatsapp: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {editForm.type !== "retailer" && (
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-neutral-700">Contact Person</label>
+                  <label className="text-xs font-medium text-neutral-700">Email Address</label>
                   <input
-                    type="text"
-                    value={editForm.contact_person}
-                    onChange={(e) => setEditForm((prev) => ({ ...prev, contact_person: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    type="email"
+                    value={editForm.email}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, email: e.target.value }))}
+                    placeholder={
+                      editForm.type === "wholesaler" ? "billing@firm.com" : "reseller@email.com"
+                    }
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-neutral-700">Customer Type</label>
-                  <select
-                    value={editForm.type}
-                    onChange={(e) => setEditForm((prev) => ({ ...prev, type: e.target.value as any }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black bg-white"
-                  >
-                    <option value="grocery">Grocery</option>
-                    <option value="hotel">Hotel</option>
-                    <option value="mall">Mall</option>
-                    <option value="office">Office</option>
-                    <option value="pg">PG</option>
-                    <option value="school">School</option>
-                    <option value="other">Other</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-neutral-700">Email</label>
-                <input
-                  type="email"
-                  value={editForm.email}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, email: e.target.value }))}
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
-                />
-              </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
@@ -822,7 +1022,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                     type="text"
                     value={editForm.city}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, city: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -831,7 +1031,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                     type="text"
                     value={editForm.state}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, state: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
               </div>
@@ -843,7 +1043,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                     type="text"
                     value={editForm.district}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, district: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -852,18 +1052,41 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                     type="text"
                     value={editForm.pin}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, pin: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black"
+                    className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
               </div>
 
+              {editForm.type === "wholesaler" && (
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-neutral-700">Billing Address</label>
+                  <textarea
+                    rows={2}
+                    value={editForm.billing_address}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({ ...prev, billing_address: e.target.value }))
+                    }
+                    placeholder="Registered office / GST billing address..."
+                    className="w-full px-4 py-2.5 text-xs rounded-2xl border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52] resize-none"
+                  />
+                </div>
+              )}
+
               <div className="space-y-1">
-                <label className="text-xs font-medium text-neutral-700">Delivery Address</label>
+                <label className="text-xs font-medium text-neutral-700">
+                  {editForm.type === "wholesaler"
+                    ? "Shop / Warehouse Delivery Address"
+                    : editForm.type === "reseller"
+                    ? "Dispatch / Drop-off Address"
+                    : "Delivery Address"}
+                </label>
                 <textarea
                   rows={2}
                   value={editForm.delivery_address}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, delivery_address: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black resize-none"
+                  onChange={(e) =>
+                    setEditForm((prev) => ({ ...prev, delivery_address: e.target.value }))
+                  }
+                  className="w-full px-4 py-2.5 text-xs rounded-2xl border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52] resize-none"
                 />
               </div>
 
@@ -873,18 +1096,21 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                   rows={2}
                   value={editForm.notes}
                   onChange={(e) => setEditForm((prev) => ({ ...prev, notes: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-black resize-none"
+                  className="w-full px-4 py-2.5 text-xs rounded-2xl border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52] resize-none"
                 />
               </div>
+              </div>
 
-              <div className="pt-2">
+              <div className="p-4 border-t border-neutral-100 bg-white shrink-0">
                 <button
                   type="submit"
                   disabled={editSaving}
-                  className="w-full h-11 rounded-2xl bg-black text-white text-sm font-medium flex items-center justify-center gap-2 hover:bg-black/90 active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
+                  className="w-full h-11 rounded-full bg-black text-white text-xs sm:text-sm font-normal flex items-center justify-center gap-2 hover:bg-black/90 active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
                 >
                   <Save className="w-4 h-4 text-[#D7FF00]" />
-                  {editSaving ? "Saving..." : "Save Changes"}
+                  {editSaving
+                    ? "Saving..."
+                    : `Save ${CUSTOMER_CATEGORY_META[editForm.type].label} Changes`}
                 </button>
               </div>
             </form>

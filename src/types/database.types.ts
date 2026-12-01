@@ -1944,6 +1944,9 @@ export type Database = {
     }
     Enums: {
       customer_type:
+        | "wholesaler"
+        | "retailer"
+        | "reseller"
         | "grocery"
         | "hotel"
         | "mall"
@@ -2100,6 +2103,9 @@ export const Constants = {
   public: {
     Enums: {
       customer_type: [
+        "wholesaler",
+        "retailer",
+        "reseller",
         "grocery",
         "hotel",
         "mall",

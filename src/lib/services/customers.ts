@@ -1,15 +1,25 @@
 import { createClient } from "@/lib/supabase/client";
+import {
+  type CustomerCategory,
+  formatCustomerNotesFallback,
+  isCustomerCategory,
+  isInvalidCustomerTypeEnumError,
+  parseCustomerTypeAndNotes,
+} from "@/lib/customers/customer-category";
+
+export type { CustomerCategory };
 
 export interface Customer {
   id: string;
   business_id: string;
   name: string;
   shop_name: string;
+  raw_shop_name?: string;
   contact_person?: string;
   phone: string;
   whatsapp?: string;
   email?: string;
-  type: 'grocery' | 'hotel' | 'mall' | 'office' | 'pg' | 'school' | 'other';
+  type: CustomerCategory;
   billing_address?: string;
   delivery_address?: string;
   city: string;
@@ -19,7 +29,7 @@ export interface Customer {
   lat?: number;
   lng?: number;
   notes?: string;
-  status: 'active' | 'archived';
+  status: "active" | "archived";
   customer_code?: string;
   total_invoiced: number;
   total_paid: number;
@@ -28,14 +38,47 @@ export interface Customer {
   created_at: string;
 }
 
-export async function getCustomers(query?: { search?: string; type?: string; status?: string }): Promise<Customer[]> {
+function mapCustomerRow(row: any, bal?: any): Customer {
+  const { category, cleanNotes } = parseCustomerTypeAndNotes(row.type, row.notes);
+  return {
+    id: row.id,
+    business_id: row.business_id,
+    name: row.name,
+    shop_name: row.shop_name || row.name,
+    raw_shop_name: row.shop_name || undefined,
+    contact_person: row.contact_person || undefined,
+    phone: row.phone || "",
+    whatsapp: row.whatsapp || undefined,
+    email: row.email || undefined,
+    type: category,
+    billing_address: row.billing_address || undefined,
+    delivery_address: row.delivery_address || undefined,
+    city: row.city || undefined,
+    district: row.district || undefined,
+    state: row.state || undefined,
+    pin: row.pin || undefined,
+    lat: row.lat || undefined,
+    lng: row.lng || undefined,
+    notes: cleanNotes,
+    status: row.status === "archived" ? "archived" : "active",
+    customer_code: row.customer_code || undefined,
+    total_invoiced: Number(bal?.total_invoiced) || 0,
+    total_paid: Number(bal?.total_payments) || 0,
+    outstanding: Number(bal?.outstanding) || 0,
+    advance: Number(bal?.advance) || 0,
+    created_at: row.created_at,
+  };
+}
+
+export async function getCustomers(query?: {
+  search?: string;
+  type?: string;
+  status?: string;
+}): Promise<Customer[]> {
   try {
     const supabase = createClient();
     let dbQuery = supabase.from("customers").select("*").order("created_at", { ascending: false });
 
-    if (query?.type && query.type !== "all") {
-      dbQuery = dbQuery.eq("type", query.type as any);
-    }
     if (query?.status && query.status !== "all") {
       dbQuery = dbQuery.eq("status", query.status);
     } else {
@@ -44,45 +87,25 @@ export async function getCustomers(query?: { search?: string; type?: string; sta
 
     const [{ data: customersData, error: custErr }, { data: balancesData }] = await Promise.all([
       dbQuery,
-      supabase.from("v_customer_balances").select("customer_id, total_invoiced, total_payments, outstanding, advance"),
+      supabase
+        .from("v_customer_balances")
+        .select("customer_id, total_invoiced, total_payments, outstanding, advance"),
     ]);
 
     if (!custErr && customersData && customersData.length > 0) {
       const balMap = new Map<string, any>();
-      for (const b of (balancesData || [])) {
+      for (const b of balancesData || []) {
         balMap.set(b.customer_id, b);
       }
 
-      let list: Customer[] = customersData.map((row: any) => {
-        const bal = balMap.get(row.id);
-        return {
-          id: row.id,
-          business_id: row.business_id,
-          name: row.name,
-          shop_name: row.shop_name || row.name,
-          contact_person: row.contact_person || undefined,
-          phone: row.phone || "",
-          whatsapp: row.whatsapp || undefined,
-          email: row.email || undefined,
-          type: row.type || "grocery",
-          billing_address: row.billing_address || undefined,
-          delivery_address: row.delivery_address || undefined,
-          city: row.city || undefined,
-          district: row.district || undefined,
-          state: row.state || undefined,
-          pin: row.pin || undefined,
-          lat: row.lat || undefined,
-          lng: row.lng || undefined,
-          notes: row.notes || undefined,
-          status: row.status === "archived" ? "archived" : "active",
-          customer_code: row.customer_code || undefined,
-          total_invoiced: Number(bal?.total_invoiced) || 0,
-          total_paid: Number(bal?.total_payments) || 0,
-          outstanding: Number(bal?.outstanding) || 0,
-          advance: Number(bal?.advance) || 0,
-          created_at: row.created_at,
-        };
-      });
+      let list: Customer[] = customersData.map((row: any) =>
+        mapCustomerRow(row, balMap.get(row.id))
+      );
+
+      if (query?.type && query.type !== "all") {
+        const wantedType = query.type.toLowerCase();
+        list = list.filter((c) => c.type === wantedType);
+      }
 
       if (query?.search) {
         const q = query.search.toLowerCase();
@@ -91,7 +114,8 @@ export async function getCustomers(query?: { search?: string; type?: string; sta
             c.name.toLowerCase().includes(q) ||
             c.shop_name.toLowerCase().includes(q) ||
             c.phone.includes(q) ||
-            (c.city || "").toLowerCase().includes(q)
+            (c.city || "").toLowerCase().includes(q) ||
+            (c.customer_code || "").toLowerCase().includes(q)
         );
       }
       return list;
@@ -111,37 +135,15 @@ export async function getCustomerById(id: string): Promise<Customer | null> {
       const supabase = createClient();
       const [{ data, error }, { data: balData }] = await Promise.all([
         supabase.from("customers").select("*").eq("id", id).maybeSingle(),
-        supabase.from("v_customer_balances").select("total_invoiced, total_payments, outstanding, advance").eq("customer_id", id).maybeSingle(),
+        supabase
+          .from("v_customer_balances")
+          .select("total_invoiced, total_payments, outstanding, advance")
+          .eq("customer_id", id)
+          .maybeSingle(),
       ]);
 
       if (!error && data) {
-        return {
-          id: data.id,
-          business_id: data.business_id,
-          name: data.name,
-          shop_name: data.shop_name || data.name,
-          contact_person: data.contact_person || undefined,
-          phone: data.phone || "",
-          whatsapp: data.whatsapp || undefined,
-          email: data.email || undefined,
-          type: data.type || "grocery",
-          billing_address: data.billing_address || undefined,
-          delivery_address: data.delivery_address || undefined,
-          city: data.city || undefined,
-          district: data.district || undefined,
-          state: data.state || undefined,
-          pin: data.pin || undefined,
-          lat: data.lat || undefined,
-          lng: data.lng || undefined,
-          notes: data.notes || undefined,
-          status: data.status === "archived" ? "archived" : "active",
-          customer_code: data.customer_code || undefined,
-          total_invoiced: Number(balData?.total_invoiced) || 0,
-          total_paid: Number(balData?.total_payments) || 0,
-          outstanding: Number(balData?.outstanding) || 0,
-          advance: Number(balData?.advance) || 0,
-          created_at: data.created_at,
-        };
+        return mapCustomerRow(data, balData);
       }
     } catch (err) {
       console.warn("Supabase getCustomerById fallback:", err);
@@ -153,68 +155,96 @@ export async function getCustomerById(id: string): Promise<Customer | null> {
 
 export async function createCustomer(data: Partial<Customer>): Promise<Customer> {
   const supabase = createClient();
-  const insertPayload = {
+  const category: CustomerCategory = isCustomerCategory(data.type) ? data.type : "retailer";
+  const cleanNotes = data.notes?.trim() || null;
+
+  const basePayload = {
     business_id: "00000000-0000-0000-0000-000000000001",
-    name: data.name || data.shop_name || "Customer",
+    name: data.name?.trim() || data.shop_name?.trim() || "Customer",
     shop_name:
-      data.shop_name !== undefined
+      category === "retailer"
+        ? null
+        : data.shop_name !== undefined
         ? data.shop_name.trim() || null
-        : data.name || null,
-    contact_person: data.contact_person || null,
-    phone: data.phone || "",
-    whatsapp: data.whatsapp || null,
-    email: data.email || null,
-    type: (data.type as any) || "grocery",
-    billing_address: data.billing_address || null,
-    delivery_address: data.delivery_address || null,
-    city: data.city || null,
-    district: data.district || null,
-    state: data.state || null,
-    pin: data.pin || null,
-    lat: data.lat ? Number(data.lat) : null,
-    lng: data.lng ? Number(data.lng) : null,
-    notes: data.notes || null,
+        : null,
+    contact_person: category === "wholesaler" ? data.contact_person?.trim() || null : null,
+    customer_code: category === "wholesaler" ? data.customer_code?.trim() || null : null,
+    phone: data.phone?.trim() || "",
+    whatsapp: data.whatsapp?.trim() || null,
+    email: category === "retailer" ? null : data.email?.trim() || null,
+    billing_address: category === "wholesaler" ? data.billing_address?.trim() || null : null,
+    delivery_address: data.delivery_address?.trim() || null,
+    city: data.city?.trim() || null,
+    district: data.district?.trim() || null,
+    state: data.state?.trim() || null,
+    pin: data.pin?.trim() || null,
+    lat: data.lat !== undefined && data.lat !== null ? Number(data.lat) : null,
+    lng: data.lng !== undefined && data.lng !== null ? Number(data.lng) : null,
     status: "active",
   };
 
-  const { data: created, error } = await supabase.from("customers").insert(insertPayload).select().single();
-  if (error) {
-    console.error("Supabase createCustomer error:", error);
-    throw error;
+  let { data: created, error } = await supabase
+    .from("customers")
+    .insert({
+      ...basePayload,
+      type: category as any,
+      notes: cleanNotes,
+    })
+    .select()
+    .single();
+
+  if (error && isInvalidCustomerTypeEnumError(error)) {
+    const retry = await supabase
+      .from("customers")
+      .insert({
+        ...basePayload,
+        type: "other",
+        notes: formatCustomerNotesFallback(category, cleanNotes),
+      })
+      .select()
+      .single();
+    created = retry.data;
+    error = retry.error;
   }
 
-  return {
-    id: created.id,
-    business_id: created.business_id,
-    name: created.name,
-    shop_name: created.shop_name || created.name,
-    phone: created.phone || "",
-    type: created.type || "grocery",
-    city: created.city || undefined,
-    state: created.state || undefined,
-    status: "active",
-    total_invoiced: 0,
-    total_paid: 0,
-    outstanding: 0,
-    advance: 0,
-    created_at: created.created_at,
-  };
+  if (error || !created) {
+    console.error("Supabase createCustomer error:", error);
+    throw error || new Error("Failed to create customer");
+  }
+
+  return mapCustomerRow(created);
 }
 
-export async function updateCustomer(id: string, data: Partial<Customer>): Promise<{ success: boolean; error?: string }> {
+export async function updateCustomer(
+  id: string,
+  data: Partial<Customer>
+): Promise<{ success: boolean; error?: string }> {
   try {
     const supabase = createClient();
     const updatePayload: Record<string, any> = {};
 
+    const targetCategory: CustomerCategory | undefined = isCustomerCategory(data.type)
+      ? data.type
+      : undefined;
+
     if (data.name !== undefined) updatePayload.name = data.name.trim();
-    if (data.shop_name !== undefined) updatePayload.shop_name = data.shop_name.trim();
-    if (data.contact_person !== undefined) updatePayload.contact_person = data.contact_person?.trim() || null;
+    if (data.shop_name !== undefined) updatePayload.shop_name = data.shop_name.trim() || null;
+    if (data.contact_person !== undefined) {
+      updatePayload.contact_person = data.contact_person?.trim() || null;
+    }
+    if (data.customer_code !== undefined) {
+      updatePayload.customer_code = data.customer_code?.trim() || null;
+    }
     if (data.phone !== undefined) updatePayload.phone = data.phone.trim();
     if (data.whatsapp !== undefined) updatePayload.whatsapp = data.whatsapp?.trim() || null;
     if (data.email !== undefined) updatePayload.email = data.email?.trim() || null;
-    if (data.type !== undefined) updatePayload.type = data.type;
-    if (data.billing_address !== undefined) updatePayload.billing_address = data.billing_address?.trim() || null;
-    if (data.delivery_address !== undefined) updatePayload.delivery_address = data.delivery_address?.trim() || null;
+    if (targetCategory !== undefined) updatePayload.type = targetCategory;
+    if (data.billing_address !== undefined) {
+      updatePayload.billing_address = data.billing_address?.trim() || null;
+    }
+    if (data.delivery_address !== undefined) {
+      updatePayload.delivery_address = data.delivery_address?.trim() || null;
+    }
     if (data.city !== undefined) updatePayload.city = data.city?.trim() || null;
     if (data.district !== undefined) updatePayload.district = data.district?.trim() || null;
     if (data.state !== undefined) updatePayload.state = data.state?.trim() || null;
@@ -225,10 +255,27 @@ export async function updateCustomer(id: string, data: Partial<Customer>): Promi
 
     updatePayload.updated_at = new Date().toISOString();
 
-    const { error } = await supabase
-      .from("customers")
-      .update(updatePayload)
-      .eq("id", id);
+    let { error } = await supabase.from("customers").update(updatePayload).eq("id", id);
+
+    if (error && targetCategory && isInvalidCustomerTypeEnumError(error)) {
+      let cleanNotesForFallback = data.notes;
+      if (cleanNotesForFallback === undefined) {
+        const { data: existingRow } = await supabase
+          .from("customers")
+          .select("notes")
+          .eq("id", id)
+          .maybeSingle();
+        cleanNotesForFallback = parseCustomerTypeAndNotes(null, existingRow?.notes).cleanNotes;
+      }
+
+      const fallbackPayload = {
+        ...updatePayload,
+        type: "other",
+        notes: formatCustomerNotesFallback(targetCategory, cleanNotesForFallback),
+      };
+      const retry = await supabase.from("customers").update(fallbackPayload).eq("id", id);
+      error = retry.error;
+    }
 
     if (error) {
       console.error("Supabase updateCustomer error:", error);
@@ -241,7 +288,9 @@ export async function updateCustomer(id: string, data: Partial<Customer>): Promi
   }
 }
 
-export async function deleteCustomer(id: string): Promise<{ success: boolean; error?: string }> {
+export async function deleteCustomer(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
   try {
     const supabase = createClient();
     const { data, error } = await supabase

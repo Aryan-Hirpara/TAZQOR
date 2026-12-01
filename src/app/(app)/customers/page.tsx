@@ -12,10 +12,8 @@ import {
   MapPin,
   ChevronRight,
   Store,
-  Building2,
-  Hotel,
-  Briefcase,
-  Home,
+  User,
+  Handshake,
   RefreshCw,
   AlertCircle,
   Trash2,
@@ -23,6 +21,10 @@ import {
 import { TopHeader } from "@/components/layout/TopHeader";
 import { formatINR } from "@/lib/formatting/currency";
 import { getCustomers, deleteCustomer, Customer } from "@/lib/services/customers";
+import {
+  getCustomerCategoryMeta,
+  getCustomerSecondaryLine,
+} from "@/lib/customers/customer-category";
 import { FitNumber } from "@/components/ui/FitNumber";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -87,18 +89,14 @@ export default function CustomersPage() {
   const totalOutstanding = customers.reduce((sum, c) => sum + (c.outstanding || 0), 0);
 
   const typeIcons: Record<string, typeof Store> = {
-    grocery: Store,
-    hotel: Hotel,
-    office: Building2,
-    pg: Home,
-    mall: Briefcase,
-    school: Building2,
-    other: Store,
+    wholesaler: Store,
+    retailer: User,
+    reseller: Handshake,
   };
 
   return (
     <div className="min-h-screen pb-12">
-      <TopHeader title="Customers" subtitle="Retail Clients & Credit" />
+      <TopHeader title="Customers" subtitle="Wholesalers, Retailers & Resellers" />
 
       <div className="space-y-4 sm:space-y-6 pt-2">
         {/* Top Summary Bar - Compact 2-column cards on mobile, 3-column on desktop */}
@@ -116,7 +114,7 @@ export default function CustomersPage() {
               </div>
             )}
             <p className="text-[10px] sm:text-[11px] font-light text-neutral-500 mt-0.5 truncate">
-              Registered retail outlets
+              Registered customer accounts
             </p>
           </div>
 
@@ -171,7 +169,7 @@ export default function CustomersPage() {
                 aria-label="Search customer shops"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search shops"
+                placeholder="Search customers"
                 className="w-full h-10 pl-10 pr-4 text-xs bg-white/65 backdrop-blur-md rounded-full border border-white/70 text-neutral-900 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#D7FF00] shadow-none transition-all"
               />
             </div>
@@ -184,12 +182,10 @@ export default function CustomersPage() {
               wrapperClassName="w-full sm:w-44 shrink-0"
               className="h-10 py-0 pl-3.5 text-xs bg-white/65 backdrop-blur-md rounded-full border border-white/70 text-neutral-700 font-light focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
             >
-              <option value="all">All types</option>
-              <option value="grocery">Grocery / Store</option>
-              <option value="hotel">Hotel / Restaurant</option>
-              <option value="office">Corporate Office</option>
-              <option value="pg">PG / Hostel</option>
-              <option value="other">Single Customer / Other</option>
+              <option value="all">All categories</option>
+              <option value="wholesaler">Wholesaler</option>
+              <option value="retailer">Retailer</option>
+              <option value="reseller">Reseller</option>
             </StyledSelect>
 
             <StyledSelect
@@ -285,7 +281,9 @@ export default function CustomersPage() {
                 </thead>
                 <tbody className="divide-y divide-white/50">
                   {customers.map((c) => {
-                    const TypeIcon = typeIcons[c.type] || Store;
+                    const TypeIcon = typeIcons[c.type] || User;
+                    const catMeta = getCustomerCategoryMeta(c.type);
+                    const secondaryLine = getCustomerSecondaryLine(c);
                     return (
                       <tr key={c.id} className="hover:bg-white/40 transition-colors">
                         <td className="py-4 px-6">
@@ -294,7 +292,7 @@ export default function CustomersPage() {
                               {c.name}
                             </div>
                             <div className="text-[11px] font-light text-neutral-500 mt-0.5">
-                              {c.shop_name === c.name && c.type === "other" ? "Single Customer" : c.shop_name}
+                              {secondaryLine}
                               {c.customer_code ? (
                                 <>
                                   {" • "}
@@ -306,9 +304,9 @@ export default function CustomersPage() {
                         </td>
 
                         <td className="py-4 px-4">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-light bg-white/60 text-neutral-700 capitalize border border-white/70">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-light bg-white/60 text-neutral-700 border border-white/70">
                             <TypeIcon className="w-3.5 h-3.5 text-neutral-500" />
-                            {c.type}
+                            {catMeta.label}
                           </span>
                         </td>
 
@@ -359,7 +357,7 @@ export default function CustomersPage() {
                               <Phone className="w-3.5 h-3.5" />
                             </a>
                             <a
-                              href={`https://wa.me/${(c.whatsapp || c.phone || "").replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hello ${c.contact_person || c.shop_name}, greetings from TAZQOR!`)}`}
+                              href={`https://wa.me/${(c.whatsapp || c.phone || "").replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hello ${c.contact_person || c.raw_shop_name || c.name}, greetings from TAZQOR!`)}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               title="WhatsApp Message"
@@ -409,7 +407,9 @@ export default function CustomersPage() {
             {/* Mobile Cards View: compact glass cards with palette dots and tabular-nums IDs */}
             <div className="md:hidden space-y-3">
               {customers.map((c) => {
-                const TypeIcon = typeIcons[c.type] || Store;
+                const TypeIcon = typeIcons[c.type] || User;
+                const catMeta = getCustomerCategoryMeta(c.type);
+                const secondaryLine = getCustomerSecondaryLine(c);
                 return (
                   <div
                     key={c.id}
@@ -417,20 +417,22 @@ export default function CustomersPage() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <span className="text-[10px] tabular-nums font-normal text-neutral-500 block mb-0.5">
-                          {c.customer_code}
-                        </span>
+                        {c.customer_code && (
+                          <span className="text-[10px] tabular-nums font-normal text-neutral-500 block mb-0.5">
+                            {c.customer_code}
+                          </span>
+                        )}
                         <h4 className="text-sm font-semibold text-neutral-900 truncate">
                           {c.name}
                         </h4>
                         <p className="text-xs font-light text-neutral-500 truncate">
-                          {c.shop_name}
+                          {secondaryLine}
                         </p>
                       </div>
 
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-light bg-white/80 text-neutral-700 capitalize border border-white/70 shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-light bg-white/80 text-neutral-700 border border-white/70 shrink-0">
                         <TypeIcon className="w-3 h-3 text-neutral-500" />
-                        {c.type}
+                        {catMeta.label}
                       </span>
                     </div>
 
@@ -465,7 +467,7 @@ export default function CustomersPage() {
                           <Phone className="w-3.5 h-3.5" />
                         </a>
                         <a
-                          href={`https://wa.me/${(c.whatsapp || c.phone || "").replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hello ${c.contact_person || c.shop_name}, greetings from TAZQOR!`)}`}
+                          href={`https://wa.me/${(c.whatsapp || c.phone || "").replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hello ${c.contact_person || c.raw_shop_name || c.name}, greetings from TAZQOR!`)}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200/60 active:scale-95"

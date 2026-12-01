@@ -21,6 +21,10 @@ import { TopHeader } from "@/components/layout/TopHeader";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { formatINR } from "@/lib/formatting/currency";
 import { getCustomers, Customer } from "@/lib/services/customers";
+import {
+  getCustomerCategoryMeta,
+  getCustomerSecondaryLine,
+} from "@/lib/customers/customer-category";
 
 export default function StoreMapPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -69,11 +73,10 @@ export default function StoreMapPage() {
               wrapperClassName="w-full sm:w-44 shrink-0"
               className="h-10 py-0 pl-3.5 text-xs bg-white/65 backdrop-blur-md rounded-full border border-white/70 text-neutral-700 font-light focus:outline-none focus:ring-2 focus:ring-[#E0FE52] shadow-sm"
             >
-              <option value="all">All Types</option>
-              <option value="grocery">Grocery</option>
-              <option value="hotel">Hotel</option>
-              <option value="office">Office</option>
-              <option value="pg">PG</option>
+              <option value="all">All Categories</option>
+              <option value="wholesaler">Wholesaler</option>
+              <option value="retailer">Retailer</option>
+              <option value="reseller">Reseller</option>
             </StyledSelect>
           </div>
 
@@ -169,20 +172,28 @@ export default function StoreMapPage() {
               {selectedCustomer ? (
                 <div className="bg-white/55 backdrop-blur-xl rounded-[28px] p-6 border border-white/65 shadow-none space-y-4">
                   <div className="flex items-center justify-between pb-3 border-b border-white/60">
-                    <span className="text-xs font-mono font-normal px-2.5 py-0.5 rounded-full bg-white/70 border border-white/80 text-neutral-700">
-                      {selectedCustomer.customer_code}
-                    </span>
-                    <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 capitalize">
-                      {selectedCustomer.type}
+                    {selectedCustomer.customer_code ? (
+                      <span className="text-xs font-mono font-normal px-2.5 py-0.5 rounded-full bg-white/70 border border-white/80 text-neutral-700">
+                        {selectedCustomer.customer_code}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                    <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800">
+                      {getCustomerCategoryMeta(selectedCustomer.type).label}
                     </span>
                   </div>
 
                   <div>
                     <h3 className="text-base font-normal text-neutral-900">{selectedCustomer.name}</h3>
-                    <p className="text-xs text-neutral-500 font-light mt-0.5">{selectedCustomer.shop_name}</p>
-                    <p className="text-xs text-neutral-700 mt-2 font-light">
-                      Contact: {selectedCustomer.contact_person}
+                    <p className="text-xs text-neutral-500 font-light mt-0.5">
+                      {getCustomerSecondaryLine(selectedCustomer)}
                     </p>
+                    {selectedCustomer.type === "wholesaler" && selectedCustomer.contact_person && (
+                      <p className="text-xs text-neutral-700 mt-2 font-light">
+                        Contact: {selectedCustomer.contact_person}
+                      </p>
+                    )}
                   </div>
 
                   <div className="p-3.5 rounded-2xl bg-white/60 border border-white/70 space-y-1 text-xs">
@@ -246,11 +257,13 @@ export default function StoreMapPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-normal text-neutral-900">{c.name}</span>
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-white/80 border border-white/80 font-normal text-neutral-700 capitalize">
-                        {c.type}
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-white/80 border border-white/80 font-normal text-neutral-700">
+                        {getCustomerCategoryMeta(c.type).label}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-0.5">{c.shop_name} • {c.city}, {c.state}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      {getCustomerSecondaryLine(c)} • {[c.city, c.state].filter(Boolean).join(", ")}
+                    </p>
                     {c.lat && c.lng && (
                       <p className="text-[11px] font-mono text-neutral-600 mt-1">
                         GPS: {c.lat}, {c.lng}
