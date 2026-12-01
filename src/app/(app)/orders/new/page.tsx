@@ -256,8 +256,6 @@ export default function NewOrderPage() {
     packagingCharge: packagingChargeInput,
   });
   const orderSubtotal = productsSubtotal + packagingSubtotal;
-  const orderEstimatedCost = lines.reduce((acc, l) => acc + (Number(l.quantity) || 0) * (Number(l.cost_price) || 0), 0);
-  const totalPacks = lines.reduce((acc, l) => acc + (Number(l.quantity) || 0), 0);
 
   const saveOrder = async (targetStatus: "draft" | "confirmed") => {
     if (!customer) {
@@ -656,16 +654,6 @@ export default function NewOrderPage() {
                   <div className="text-2xl sm:text-3xl font-semibold text-neutral-900 tracking-tight">
                     {formatINR(orderSubtotal)}
                   </div>
-                  <p className="text-[11px] font-light text-neutral-500 mt-0.5">
-                    {totalPacks} pack(s)
-                    {packagingSubtotal > 0
-                      ? ` • Products: ${formatINR(productsSubtotal)} • Packaging: +${formatINR(packagingSubtotal)}`
-                      : ""}{" "}
-                    • Est. Cost: {formatINR(orderEstimatedCost)} • Est. Profit:{" "}
-                    <span className="font-medium text-emerald-700">
-                      {formatINR(orderSubtotal - orderEstimatedCost)}
-                    </span>
-                  </p>
                 </div>
 
                 <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5 shrink-0">
