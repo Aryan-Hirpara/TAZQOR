@@ -28,6 +28,7 @@ import {
 import { CUSTOMER_CATEGORY_META } from "@/lib/customers/customer-category";
 import {
   type CategoryVariantLike,
+  computeCategoryEffectiveUnitPrice,
   computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
@@ -47,6 +48,8 @@ interface VariantOption extends CategoryVariantLike {
 interface BillLineItem extends VariantOption {
   quantity: number;
   discount_percent: number;
+  take_packaging: boolean;
+  packaging_price: number | "";
 }
 
 function getDefaultDates() {
@@ -180,6 +183,8 @@ function NewInvoiceForm() {
                   quantity: Number(it.quantity) || 1,
                   unit_price: Number(it.unit_price) || matched.unit_price,
                   discount_percent: 0,
+                  take_packaging: false,
+                  packaging_price: "",
                 };
               })
               .filter(Boolean) as BillLineItem[];
@@ -208,6 +213,8 @@ function NewInvoiceForm() {
               unit_price: getCategoryVariantSellingPrice(first, initialCat),
               quantity: 1,
               discount_percent: 0,
+              take_packaging: false,
+              packaging_price: "",
             },
           ]);
         }
@@ -259,6 +266,8 @@ function NewInvoiceForm() {
           quantity: Number(it.quantity) || 1,
           unit_price: Number(it.unit_price) || matched.unit_price,
           discount_percent: 0,
+          take_packaging: false,
+          packaging_price: "",
         };
       })
       .filter(Boolean) as BillLineItem[];
@@ -290,6 +299,8 @@ function NewInvoiceForm() {
           ...line,
           ...matched,
           unit_price: getCategoryVariantSellingPrice(matched, nextCat),
+          take_packaging: nextCat === "retailer" ? line.take_packaging : false,
+          packaging_price: nextCat === "retailer" ? line.packaging_price : "",
         };
       })
     );
@@ -303,6 +314,7 @@ function NewInvoiceForm() {
       ...copy[idx],
       ...match,
       unit_price: getCategoryVariantSellingPrice(match, activeCategory),
+      packaging_price: "",
     };
     setLines(copy);
   };
@@ -310,13 +322,18 @@ function NewInvoiceForm() {
   const calculationInputs: LineItemCalculationInput[] = useMemo(() => {
     return lines.map((l) => ({
       quantity: l.quantity,
-      unitPrice: l.unit_price,
+      unitPrice: computeCategoryEffectiveUnitPrice({
+        baseUnitPrice: l.unit_price,
+        category: activeCategory,
+        takePackaging: l.take_packaging,
+        packagingPricePerPack: Number(l.packaging_price) || 0,
+      }),
       discountPercent: l.discount_percent,
       taxRatePercent: mode === "gst" ? l.tax_rate : 0,
       isTaxInclusive: false,
       isInterState,
     }));
-  }, [lines, mode, isInterState]);
+  }, [lines, activeCategory, mode, isInterState]);
 
   const invoiceTotals = useMemo(() => {
     return calculateInvoice(calculationInputs, roundOffEnabled);
@@ -335,6 +352,8 @@ function NewInvoiceForm() {
         unit_price: getCategoryVariantSellingPrice(nextVariant, activeCategory),
         quantity: 1,
         discount_percent: 0,
+        take_packaging: false,
+        packaging_price: "",
       },
     ]);
   };
@@ -415,7 +434,12 @@ function NewInvoiceForm() {
           sku_snapshot: l.sku || null,
           hsn_snapshot: l.hsn || null,
           quantity: l.quantity,
-          unit_price: l.unit_price,
+          unit_price: computeCategoryEffectiveUnitPrice({
+            baseUnitPrice: l.unit_price,
+            category: activeCategory,
+            takePackaging: l.take_packaging,
+            packagingPricePerPack: Number(l.packaging_price) || 0,
+          }),
           discount_percent: l.discount_percent,
           tax_rate: mode === "gst" ? l.tax_rate : 0,
           cgst_rate: calc?.cgstRate || 0,
@@ -862,6 +886,76 @@ function NewInvoiceForm() {
                             </button>
                           </div>
                         </div>
+
+                        {activeCategory === "retailer" && !sourceOrderId && (
+                          <div className="pt-2.5 border-t border-black/5 flex flex-wrap items-center justify-between gap-3">
+                            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={line.take_packaging}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  const copy = [...lines];
+                                  copy[idx] = {
+                                    ...copy[idx],
+                                    take_packaging: checked,
+                                    packaging_price: checked ? copy[idx].packaging_price : "",
+                                  };
+                                  setLines(copy);
+                                }}
+                                className="w-3.5 h-3.5 rounded accent-black cursor-pointer"
+                              />
+                              <span className="text-xs font-medium text-neutral-800">
+                                Packaging Taken?
+                              </span>
+                              <span className="text-[11px] font-light text-neutral-500">
+                                {line.take_packaging
+                                  ? `Enter packaging price for ${line.pack_size}`
+                                  : "No packaging (uses list price directly)"}
+                              </span>
+                            </label>
+
+                            {line.take_packaging && (
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                <div className="relative">
+                                  <span className="absolute left-3 top-2 text-xs text-neutral-400 select-none">
+                                    ₹
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    aria-label={`Packaging price for ${line.prod_name} ${line.pack_size}`}
+                                    value={line.packaging_price}
+                                    onChange={(e) => {
+                                      const copy = [...lines];
+                                      copy[idx].packaging_price =
+                                        e.target.value === "" ? "" : Number(e.target.value);
+                                      setLines(copy);
+                                    }}
+                                    placeholder="Pkg / pack"
+                                    className="w-32 h-8 pl-6 pr-3 text-xs bg-white rounded-full border border-black/15 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+                                  />
+                                </div>
+                                <span className="text-[11px] text-neutral-600 font-light tabular-nums">
+                                  {formatINR(line.unit_price)} +{" "}
+                                  {formatINR(Math.max(0, Number(line.packaging_price) || 0))} pkg ={" "}
+                                  <span className="font-semibold text-neutral-900">
+                                    {formatINR(
+                                      computeCategoryEffectiveUnitPrice({
+                                        baseUnitPrice: line.unit_price,
+                                        category: activeCategory,
+                                        takePackaging: line.take_packaging,
+                                        packagingPricePerPack: Number(line.packaging_price) || 0,
+                                      })
+                                    )}
+                                    /pack
+                                  </span>
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         <div className="flex flex-wrap items-center gap-4 text-[11px] pt-2 border-t border-neutral-200/60 text-neutral-600 font-light">
                           {mode === "gst" && res && (

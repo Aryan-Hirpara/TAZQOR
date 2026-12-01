@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type CategoryVariantLike,
+  computeCategoryEffectiveUnitPrice,
   computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
@@ -151,5 +152,37 @@ describe("variant category filtering and pricing", () => {
     // RET-5L has 0 direct, 0 5L sibling, 20L bulk / 5L = 4 packs
     const ret5LStock = computeEffectiveVariantStock(LAUNDRY_VARIANTS[4], LAUNDRY_VARIANTS);
     expect(ret5LStock.availableUnits).toBe(4);
+  });
+
+  it("computes retailer packaging price cleanly only when retailer takes packaging", () => {
+    // Retailer without packaging uses list price directly
+    expect(
+      computeCategoryEffectiveUnitPrice({
+        baseUnitPrice: 287,
+        category: "retailer",
+        takePackaging: false,
+        packagingPricePerPack: 15,
+      })
+    ).toBe(287);
+
+    // Retailer taking packaging adds manual packaging fee per pack
+    expect(
+      computeCategoryEffectiveUnitPrice({
+        baseUnitPrice: 287,
+        category: "retailer",
+        takePackaging: true,
+        packagingPricePerPack: 15,
+      })
+    ).toBe(302);
+
+    // Wholesaler & Reseller ignore retailer packaging toggle
+    expect(
+      computeCategoryEffectiveUnitPrice({
+        baseUnitPrice: 285,
+        category: "wholesaler",
+        takePackaging: true,
+        packagingPricePerPack: 15,
+      })
+    ).toBe(285);
   });
 });
