@@ -19,6 +19,11 @@ import { formatDate } from "@/lib/formatting/dates";
 import { createClient } from "@/lib/supabase/client";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  CUSTOMER_CATEGORY_META,
+  getCustomerSecondaryLine,
+  parseCustomerTypeAndNotes,
+} from "@/lib/customers/customer-category";
 
 const ORDER_STATUSES = [
   { value: "draft", label: "Draft" },
@@ -46,7 +51,7 @@ export default function OrderDetailClient({ id }: { id: string }) {
       const { data, error } = await supabase
         .from("orders")
         .select(
-          "*, customers(id, name, shop_name, phone, city, delivery_address), order_items(*, product_variants(name, pack_size, sku, products(name)))"
+          "*, customers(id, name, shop_name, type, notes, phone, city, delivery_address), order_items(*, product_variants(name, pack_size, sku, products(name)))"
         )
         .eq("id", id)
         .maybeSingle();
@@ -263,7 +268,17 @@ export default function OrderDetailClient({ id }: { id: string }) {
         {/* Summary Card */}
         <div className="bg-white/60 backdrop-blur-xl rounded-[28px] p-6 border border-white/75 grid grid-cols-1 sm:grid-cols-3 gap-5">
           <div className="min-w-0">
-            <span className="text-[11px] font-light text-neutral-500 block">Customer</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-light text-neutral-500">Customer</span>
+              {(() => {
+                const { category } = parseCustomerTypeAndNotes(cust.type, cust.notes);
+                return (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-black text-[#D7FF00]">
+                    {CUSTOMER_CATEGORY_META[category].label}
+                  </span>
+                );
+              })()}
+            </div>
             {cust.id ? (
               <Link
                 href={`/customers/${cust.id}`}
@@ -277,7 +292,15 @@ export default function OrderDetailClient({ id }: { id: string }) {
               </span>
             )}
             <p className="text-xs font-light text-neutral-600 mt-0.5 truncate">
-              {cust.city || cust.delivery_address || "—"}
+              {(() => {
+                const { category } = parseCustomerTypeAndNotes(cust.type, cust.notes);
+                const sub = getCustomerSecondaryLine({
+                  type: category,
+                  name: cust.name || "",
+                  raw_shop_name: cust.shop_name || "",
+                });
+                return [sub, cust.city || cust.delivery_address].filter(Boolean).join(" • ") || "—";
+              })()}
             </p>
             {cust.phone && <p className="text-xs text-neutral-500 mt-0.5">{cust.phone}</p>}
           </div>

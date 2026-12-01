@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { calculateInvoice, LineItemCalculationInput } from "@/lib/calculations/money";
 import { formatINR } from "@/lib/formatting/currency";
-import { getCustomers, Customer } from "@/lib/services/customers";
+import { getCustomers, Customer, CustomerCategory } from "@/lib/services/customers";
 import { getProducts } from "@/lib/services/products";
 import { createClient } from "@/lib/supabase/client";
 import { StyledSelect } from "@/components/ui/StyledSelect";
@@ -25,19 +25,23 @@ import {
   PAYMENT_METHOD_OPTIONS,
   PaymentMethod,
 } from "@/lib/invoices/payment-settlement";
+import { CUSTOMER_CATEGORY_META } from "@/lib/customers/customer-category";
+import {
+  type CategoryVariantLike,
+  computeEffectiveVariantStock,
+  filterVariantsForCustomerCategory,
+  findMatchingVariantForCategory,
+  getCategoryVariantSellingPrice,
+} from "@/lib/products/variant-category";
 
-interface VariantOption {
+interface VariantOption extends CategoryVariantLike {
   variant_id: string;
-  name: string;
-  pack_size: string;
-  sku: string;
+  prod_name: string;
+  pack: string;
   hsn: string;
   unit_price: number;
-  wholesale_price?: number;
-  reseller_price?: number;
   tax_rate: number;
   stock_on_hand: number;
-  is_combo?: boolean;
 }
 
 interface BillLineItem extends VariantOption {
@@ -58,6 +62,7 @@ function NewInvoiceForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialOrderId = searchParams.get("order_id");
+  const initialCustomerId = searchParams.get("customerId");
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -70,6 +75,16 @@ function NewInvoiceForm() {
   const [businessState, setBusinessState] = useState("Gujarat");
   const [mode, setMode] = useState<"gst" | "non_gst">("non_gst");
   const [customer, setCustomer] = useState("");
+
+  const activeCategory: CustomerCategory = useMemo(() => {
+    const sel = customerList.find((c) => c.id === customer);
+    return sel?.type || "retailer";
+  }, [customerList, customer]);
+
+  const eligibleVariants = useMemo(
+    () => filterVariantsForCustomerCategory(variants, activeCategory),
+    [variants, activeCategory]
+  );
 
   const defaults = useMemo(() => getDefaultDates(), []);
   const [invoiceDate, setInvoiceDate] = useState(defaults.today);
@@ -105,21 +120,32 @@ function NewInvoiceForm() {
           if (p.status !== "active") continue;
           for (const v of p.variants) {
             flatVariants.push({
+              id: v.id,
               variant_id: v.id,
-              name: p.name,
+              product_id: v.product_id,
+              prod_name: p.name,
+              name: v.name || v.pack_size || "Standard",
+              pack: v.pack_size || v.name || "Standard",
               pack_size: v.pack_size || v.name || "Standard",
               sku: v.sku || p.sku || "",
               hsn: p.hsn || "",
+              cost_price: Number(v.cost_price) || 0,
+              selling_price: Number(v.selling_price) || 0,
               unit_price: Number(v.selling_price) || 0,
               wholesale_price: v.wholesale_price,
               reseller_price: v.reseller_price,
               tax_rate: Number(v.tax_rate) || 18,
+              current_stock: Number(v.current_stock) || 0,
               stock_on_hand: Number(v.current_stock) || 0,
               is_combo: Boolean(v.is_combo),
             });
           }
         }
-        setVariants(flatVariants);
+        const resolvedVariants = flatVariants.map((fv) => {
+          const eff = computeEffectiveVariantStock(fv, flatVariants);
+          return { ...fv, stock_on_hand: eff.availableUnits };
+        });
+        setVariants(resolvedVariants);
 
         const isGstReady = Boolean(
           settings?.gst_enabled &&
@@ -147,7 +173,7 @@ function NewInvoiceForm() {
             setSourceOrderId(ord.id);
             const loadedLines: BillLineItem[] = (ord.order_items || [])
               .map((it: any) => {
-                const matched = flatVariants.find((v) => v.variant_id === it.product_variant_id);
+                const matched = resolvedVariants.find((v) => v.variant_id === it.product_variant_id);
                 if (!matched) return null;
                 return {
                   ...matched,
@@ -165,13 +191,21 @@ function NewInvoiceForm() {
           }
         }
 
-        if (custs.length > 0) {
-          setCustomer(custs[0].id);
+        const initialCust =
+          (initialCustomerId && custs.find((c) => c.id === initialCustomerId)) ||
+          custs[0] ||
+          null;
+        if (initialCust) {
+          setCustomer(initialCust.id);
         }
-        if (flatVariants.length > 0) {
+        const initialCat: CustomerCategory = initialCust?.type || "retailer";
+        const initialEligible = filterVariantsForCustomerCategory(resolvedVariants, initialCat);
+        if (initialEligible.length > 0) {
+          const first = initialEligible[0];
           setLines([
             {
-              ...flatVariants[0],
+              ...first,
+              unit_price: getCategoryVariantSellingPrice(first, initialCat),
               quantity: 1,
               discount_percent: 0,
             },
@@ -184,7 +218,7 @@ function NewInvoiceForm() {
       }
     }
     loadInitialData();
-  }, [initialOrderId]);
+  }, [initialOrderId, initialCustomerId]);
 
   useEffect(() => {
     async function fetchOrdersForCustomer() {
@@ -238,27 +272,24 @@ function NewInvoiceForm() {
     toast.success(`Loaded ${newLines.length} item(s) from Order ${ord.order_number}`);
   };
 
-  const getPriceForCustomer = (item: VariantOption, custId: string) => {
-    const selCust = customerList.find((c) => c.id === custId);
-    const custType = (selCust?.type || "").toLowerCase();
-    if (custType.includes("wholesale") && item.wholesale_price !== undefined && item.wholesale_price > 0) {
-      return item.wholesale_price;
-    }
-    if (custType.includes("reseller") && item.reseller_price !== undefined && item.reseller_price > 0) {
-      return item.reseller_price;
-    }
-    return item.unit_price;
-  };
-
   const handleCustomerChange = (newCustId: string) => {
     setCustomer(newCustId);
+    const nextCust = customerList.find((c) => c.id === newCustId);
+    const nextCat: CustomerCategory = nextCust?.type || "retailer";
+    const nextEligible = filterVariantsForCustomerCategory(variants, nextCat);
+    if (nextEligible.length === 0) {
+      setLines([]);
+      return;
+    }
     setLines((prev) =>
       prev.map((line) => {
-        const item = variants.find((v) => v.variant_id === line.variant_id);
-        if (!item) return line;
+        const currentVar = variants.find((v) => v.variant_id === line.variant_id);
+        const matched =
+          findMatchingVariantForCategory(currentVar, variants, nextCat) || nextEligible[0];
         return {
           ...line,
-          unit_price: getPriceForCustomer(item, newCustId),
+          ...matched,
+          unit_price: getCategoryVariantSellingPrice(matched, nextCat),
         };
       })
     );
@@ -271,7 +302,7 @@ function NewInvoiceForm() {
     copy[idx] = {
       ...copy[idx],
       ...match,
-      unit_price: getPriceForCustomer(match, customer),
+      unit_price: getCategoryVariantSellingPrice(match, activeCategory),
     };
     setLines(copy);
   };
@@ -292,12 +323,20 @@ function NewInvoiceForm() {
   }, [calculationInputs, roundOffEnabled]);
 
   const addLine = () => {
-    if (variants.length === 0) {
+    if (eligibleVariants.length === 0) {
       toast.error("Add a product first before adding invoice items");
       return;
     }
-    const nextVariant = variants[lines.length % variants.length];
-    setLines([...lines, { ...nextVariant, quantity: 1, discount_percent: 0 }]);
+    const nextVariant = eligibleVariants[lines.length % eligibleVariants.length];
+    setLines([
+      ...lines,
+      {
+        ...nextVariant,
+        unit_price: getCategoryVariantSellingPrice(nextVariant, activeCategory),
+        quantity: 1,
+        discount_percent: 0,
+      },
+    ]);
   };
 
   const removeLine = (idx: number) => {
@@ -323,12 +362,14 @@ function NewInvoiceForm() {
         toast.error("Configure a 15-character GSTIN and confirm GST eligibility in Settings before finalizing a GST Tax Invoice.");
         return;
       }
-      for (const l of lines) {
-        if (l.quantity > l.stock_on_hand) {
-          toast.error(
-            `Insufficient stock for ${l.name} (${l.pack_size}). Required: ${l.quantity}, On hand: ${l.stock_on_hand}`
-          );
-          return;
+      if (!sourceOrderId) {
+        for (const l of lines) {
+          if (l.quantity > l.stock_on_hand) {
+            toast.error(
+              `Insufficient stock for ${l.prod_name} (${l.pack_size}). Required: ${l.quantity}, On hand: ${l.stock_on_hand}`
+            );
+            return;
+          }
         }
       }
     }
@@ -370,7 +411,7 @@ function NewInvoiceForm() {
           business_id: "00000000-0000-0000-0000-000000000001",
           invoice_id: inv.id,
           product_variant_id: l.variant_id,
-          description: `${l.name} (${l.pack_size})`,
+          description: `${l.prod_name} (${l.pack_size})`,
           sku_snapshot: l.sku || null,
           hsn_snapshot: l.hsn || null,
           quantity: l.quantity,
@@ -596,10 +637,21 @@ function NewInvoiceForm() {
                     >
                       {customerList.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.shop_name} {c.city ? `(${c.city})` : ""}
+                          {c.raw_shop_name && c.raw_shop_name !== c.name
+                            ? `${c.raw_shop_name} (${c.name})`
+                            : c.name}{" "}
+                          {c.city ? `• ${c.city}` : ""}
                         </option>
                       ))}
                     </StyledSelect>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-black text-[#D7FF00]">
+                        {CUSTOMER_CATEGORY_META[activeCategory].label}
+                      </span>
+                      <span className="text-[11px] font-light text-neutral-500">
+                        Category rates auto-applied
+                      </span>
+                    </div>
                   </div>
 
                   <div className="min-w-0">
@@ -686,7 +738,7 @@ function NewInvoiceForm() {
                 <button
                   type="button"
                   onClick={addLine}
-                  disabled={variants.length === 0}
+                  disabled={eligibleVariants.length === 0}
                   className="flex items-center gap-1.5 px-4 h-10 rounded-full bg-white/75 text-neutral-800 text-xs font-medium border border-white/80 hover:bg-black hover:text-white transition-all cursor-pointer disabled:opacity-40 shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -694,10 +746,10 @@ function NewInvoiceForm() {
                 </button>
               </div>
 
-              {variants.length === 0 ? (
+              {eligibleVariants.length === 0 ? (
                 <div className="p-6 rounded-2xl bg-white/50 border border-white/70 text-center space-y-3">
                   <p className="text-xs text-neutral-600">
-                    No active products in catalog yet.
+                    No active products in catalog for {CUSTOMER_CATEGORY_META[activeCategory].label} customers yet.
                   </p>
                   <Link
                     href="/products/new"
@@ -727,11 +779,14 @@ function NewInvoiceForm() {
                               onChange={(e) => handleProductChange(idx, e.target.value)}
                               className="h-10 py-0 text-xs bg-white/95 border-neutral-200"
                             >
-                              {variants.map((v) => (
-                                <option key={v.variant_id} value={v.variant_id}>
-                                  {v.name} — {v.pack_size} ({formatINR(v.unit_price)})
-                                </option>
-                              ))}
+                              {eligibleVariants.map((v) => {
+                                const price = getCategoryVariantSellingPrice(v, activeCategory);
+                                return (
+                                  <option key={v.variant_id} value={v.variant_id}>
+                                    {v.prod_name} — {v.pack_size} ({formatINR(price)})
+                                  </option>
+                                );
+                              })}
                             </StyledSelect>
                           </div>
 

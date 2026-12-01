@@ -19,9 +19,15 @@ import { OrderRecord } from "@/lib/services/businessData";
 import { createClient } from "@/lib/supabase/client";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  CUSTOMER_CATEGORY_META,
+  type CustomerCategory,
+  parseCustomerTypeAndNotes,
+} from "@/lib/customers/customer-category";
 
 interface ExtendedOrderRecord extends OrderRecord {
   rawStatus: string;
+  customer_category: CustomerCategory;
 }
 
 export default function OrdersPage() {
@@ -44,7 +50,7 @@ export default function OrdersPage() {
       const [{ data, error }, { data: invData }] = await Promise.all([
         supabase
           .from("orders")
-          .select("*, customers(name, shop_name), order_items(*)")
+          .select("*, customers(name, shop_name, type, notes), order_items(*)")
           .order("created_at", { ascending: false }),
         supabase
           .from("invoices")
@@ -58,6 +64,10 @@ export default function OrdersPage() {
       if (!error && data) {
         const mapped: ExtendedOrderRecord[] = data.map((o: any) => {
           const customerName = o.customers?.shop_name || o.customers?.name || "Customer";
+          const { category: customerCategory } = parseCustomerTypeAndNotes(
+            o.customers?.type,
+            o.customers?.notes
+          );
           const itemCount = (o.order_items || []).length;
           const totalUnits = (o.order_items || []).reduce(
             (s: number, it: any) => s + (Number(it.quantity) || 0),
@@ -76,6 +86,7 @@ export default function OrdersPage() {
             order_number: o.order_number || "ORD-LIVE",
             customer_name: customerName,
             customer_id: o.customer_id,
+            customer_category: customerCategory,
             date: (o.created_at || new Date().toISOString()).split("T")[0],
             items_summary: itemsSummary,
             total: orderTotal,
@@ -120,19 +131,14 @@ export default function OrdersPage() {
             : `Order ${pendingAction.order.order_number} permanently deleted.`
         );
       } else {
-        const supabase = createClient();
-        const { data, error } = await supabase
-          .from("orders")
-          .update({ status: "cancelled" })
-          .eq("id", pendingAction.order.id)
-          .select("id");
-
-        if (error) {
-          setActionError(error.message);
-          return;
-        }
-        if (!data || data.length === 0) {
-          setActionError("Order could not be cancelled.");
+        const res = await fetch(`/api/orders/${pendingAction.order.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "cancelled" }),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok || !payload?.success) {
+          setActionError(payload?.error || "Order could not be cancelled.");
           return;
         }
         toast.success(`Order ${pendingAction.order.order_number} cancelled.`);
@@ -331,8 +337,12 @@ export default function OrdersPage() {
                         <div className="font-semibold text-neutral-900 text-sm">
                           {o.customer_name}
                         </div>
-                        <div className="text-[11px] font-light text-neutral-500 mt-0.5">
-                          Ref: <span className="tabular-nums font-normal">{o.order_number}</span>
+                        <div className="text-[11px] font-light text-neutral-500 mt-0.5 flex items-center gap-1.5">
+                          <span>Ref: <span className="tabular-nums font-normal">{o.order_number}</span></span>
+                          <span>•</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/80 border border-black/10 text-neutral-700 font-medium">
+                            {CUSTOMER_CATEGORY_META[o.customer_category].label}
+                          </span>
                         </div>
                       </td>
 
@@ -424,9 +434,14 @@ export default function OrdersPage() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="text-[10px] tabular-nums font-normal text-neutral-500 block mb-0.5">
-                        {o.order_number}
-                      </span>
+                      <div className="flex items-center gap-1.5 mb-0.5">
+                        <span className="text-[10px] tabular-nums font-normal text-neutral-500">
+                          {o.order_number}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] bg-white/80 border border-black/10 text-neutral-700 font-medium">
+                          {CUSTOMER_CATEGORY_META[o.customer_category].label}
+                        </span>
+                      </div>
                       <h4 className="text-sm font-semibold text-neutral-900 truncate">
                         {o.customer_name}
                       </h4>

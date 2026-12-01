@@ -6,20 +6,16 @@ import {
   parseComboRecipe,
 } from "@/lib/products/combo-pack";
 import {
+  type AllocationBatchPoolItem,
+  type AllocationVariantMeta,
+  allocateOrderDeliveryStock,
+} from "@/lib/orders/order-stock-allocation";
+import {
   getTodayIsoDate,
   ParsedInvoicePayment,
   parseInvoicePaymentInput,
   settleInvoiceWithPayment,
 } from "@/lib/invoices/payment-settlement";
-
-interface BatchStockRow {
-  batch_id: string;
-  product_variant_id: string;
-  cost_per_unit: number;
-  expiry_date: string | null;
-  created_at: string;
-  remaining: number;
-}
 
 export async function POST(
   request: NextRequest,
@@ -473,24 +469,60 @@ export async function POST(
     );
 
     if (targetVariantIds.length > 0) {
-      const [{ data: sohRows, error: sohErr }, { data: batchRows, error: batchErr }, { data: targetMeta }] =
+      const { data: targetVarRows } = await auth.db
+        .from("product_variants")
+        .select("id, product_id, sku, name, pack_size, products(name)")
+        .in("id", targetVariantIds);
+
+      const productIds = Array.from(
+        new Set(((targetVarRows || []) as any[]).map((r) => r.product_id).filter(Boolean))
+      );
+
+      const { data: siblingVarRows } =
+        productIds.length > 0
+          ? await auth.db
+              .from("product_variants")
+              .select("id, product_id, sku, name, pack_size, products(name)")
+              .eq("business_id", businessId)
+              .in("product_id", productIds)
+          : { data: targetVarRows || [] };
+
+      const variantMetaById = new Map<string, AllocationVariantMeta>();
+      const variantsByProductId = new Map<string, AllocationVariantMeta[]>();
+      for (const r of (siblingVarRows || []) as any[]) {
+        const meta: AllocationVariantMeta = {
+          id: r.id,
+          product_id: r.product_id,
+          sku: r.sku || "",
+          name: r.name || "",
+          pack_size: r.pack_size || "",
+          product_name: r.products?.name || "Product",
+          is_combo: recipeByVariantId.has(r.id),
+        };
+        variantMetaById.set(r.id, meta);
+        const list = variantsByProductId.get(r.product_id) || [];
+        list.push(meta);
+        variantsByProductId.set(r.product_id, list);
+      }
+
+      const poolVariantIds = Array.from(
+        new Set([...targetVariantIds, ...Array.from(variantMetaById.keys())])
+      );
+
+      const [{ data: sohRows, error: sohErr }, { data: batchRows, error: batchErr }] =
         await Promise.all([
           auth.db
             .from("v_stock_on_hand")
             .select("batch_id, product_variant_id, quantity_on_hand")
             .eq("business_id", businessId)
-            .in("product_variant_id", targetVariantIds),
+            .in("product_variant_id", poolVariantIds),
           auth.db
             .from("batches")
             .select("id, product_variant_id, cost_per_unit, expiry_date, created_at")
             .eq("business_id", businessId)
-            .in("product_variant_id", targetVariantIds)
+            .in("product_variant_id", poolVariantIds)
             .order("expiry_date", { ascending: true, nullsFirst: false })
             .order("created_at", { ascending: true }),
-          auth.db
-            .from("product_variants")
-            .select("id, pack_size, name, products(name)")
-            .in("id", targetVariantIds),
         ]);
 
       if (sohErr || batchErr) {
@@ -503,134 +535,72 @@ export async function POST(
         );
       }
 
-      const nameMap = new Map<string, string>();
-      for (const tm of (targetMeta || []) as any[]) {
-        const prodName = tm.products?.name || "Item";
-        const sizeLabel = tm.pack_size || tm.name || "";
-        nameMap.set(tm.id, sizeLabel ? `${prodName} (${sizeLabel})` : prodName);
-      }
-
       const sohByBatch = new Map<string, number>();
-      const totalAvailByVariant = new Map<string, number>();
       for (const s of (sohRows || []) as any[]) {
         const qty = Number(s.quantity_on_hand) || 0;
         if (s.batch_id) {
           sohByBatch.set(s.batch_id, qty);
         }
-        totalAvailByVariant.set(
-          s.product_variant_id,
-          (totalAvailByVariant.get(s.product_variant_id) || 0) + qty
-        );
       }
 
-      const totalNeededByVariant = new Map<string, number>();
-      for (const req of deductions) {
-        totalNeededByVariant.set(
-          req.targetVariantId,
-          (totalNeededByVariant.get(req.targetVariantId) || 0) + req.quantity
-        );
-      }
-
-      for (const [vid, needed] of totalNeededByVariant.entries()) {
-        const avail = totalAvailByVariant.get(vid) || 0;
-        if (avail + 1e-6 < needed) {
-          const itemName = nameMap.get(vid) || vid;
-          return NextResponse.json(
-            {
-              success: false,
-              error: `Insufficient stock for included item "${itemName}". Available: ${avail}, Required: ${needed}.`,
-            },
-            { status: 400 }
-          );
-        }
-      }
-
-      const batchesByVariant = new Map<string, BatchStockRow[]>();
+      const batchCostById = new Map<string, number>();
+      const batchesByVariant = new Map<string, AllocationBatchPoolItem[]>();
       for (const b of (batchRows || []) as any[]) {
+        batchCostById.set(b.id, Number(b.cost_per_unit) || 0);
         const avail = sohByBatch.get(b.id) || 0;
         if (avail <= 0) continue;
         const arr = batchesByVariant.get(b.product_variant_id) || [];
         arr.push({
           batch_id: b.id,
           product_variant_id: b.product_variant_id,
-          cost_per_unit: Number(b.cost_per_unit) || 0,
-          expiry_date: b.expiry_date,
-          created_at: b.created_at,
           remaining: avail,
         });
         batchesByVariant.set(b.product_variant_id, arr);
       }
 
-      const batchAllocRows: Array<{
-        invoice_item_id: string;
-        batch_id: string;
-        quantity_allocated: number;
-        cost_per_unit: number;
-      }> = [];
+      const allocRes = allocateOrderDeliveryStock({
+        deductions,
+        variantMetaById,
+        variantsByProductId,
+        batchesByVariant,
+      });
 
-      const movementRows: Array<{
-        business_id: string;
-        product_variant_id: string;
-        batch_id: string;
-        movement_type: "sale_out";
-        quantity: number;
-        reason: string;
-        reference_type: string;
-        reference_id: string;
-        reference_line_id: string;
-      }> = [];
-
-      let seqIdx = 0;
-      for (const req of deductions) {
-        let remainingToAllocate = req.quantity;
-        const pool = batchesByVariant.get(req.targetVariantId) || [];
-
-        for (const batch of pool) {
-          if (remainingToAllocate <= 0) break;
-          if (batch.remaining <= 0) continue;
-
-          const take = Number(Math.min(batch.remaining, remainingToAllocate).toFixed(3));
-          if (take <= 0) continue;
-
-          batch.remaining = Number((batch.remaining - take).toFixed(3));
-          remainingToAllocate = Number((remainingToAllocate - take).toFixed(3));
-          seqIdx += 1;
-
-          batchAllocRows.push({
-            invoice_item_id: req.invoiceItemId,
-            batch_id: batch.batch_id,
-            quantity_allocated: take,
-            cost_per_unit: batch.cost_per_unit,
-          });
-
-          movementRows.push({
-            business_id: businessId,
-            product_variant_id: req.targetVariantId,
-            batch_id: batch.batch_id,
-            movement_type: "sale_out",
-            quantity: take,
-            reason: req.isComboComponent
-              ? "Combo pack sale component deduction"
-              : "Invoice finalization",
-            reference_type: req.isComboComponent
-              ? `invoice_combo:${req.targetVariantId}:${seqIdx}`
-              : `invoice:${seqIdx}`,
-            reference_id: invoiceId,
-            reference_line_id: req.invoiceItemId,
-          });
-        }
-
-        if (remainingToAllocate > 1e-6) {
-          const itemName = nameMap.get(req.targetVariantId) || req.targetVariantId;
-          return NextResponse.json(
-            {
-              success: false,
-              error: `Failed to allocate FEFO stock batches for "${itemName}" (short by ${remainingToAllocate}).`,
-            },
-            { status: 400 }
-          );
-        }
+      if (!allocRes.ok) {
+        return NextResponse.json(
+          { success: false, error: allocRes.error },
+          { status: 400 }
+        );
       }
+
+      const batchAllocRows = allocRes.movements.map((mv) => ({
+        invoice_item_id: mv.invoiceItemId,
+        batch_id: mv.batchId,
+        quantity_allocated: mv.quantity,
+        cost_per_unit: batchCostById.get(mv.batchId) || 0,
+      }));
+
+      const movementRows = allocRes.movements.map((mv, i) => {
+        const seqIdx = i + 1;
+        return {
+          business_id: businessId,
+          product_variant_id: mv.actualVariantId,
+          batch_id: mv.batchId,
+          movement_type: "sale_out" as const,
+          quantity: mv.quantity,
+          reason: mv.isComboComponent
+            ? "Combo pack sale component deduction"
+            : mv.sourceKind === "bulk_liquid"
+            ? "Invoice finalization — drawn from bulk liquid"
+            : mv.sourceKind === "sibling_pack"
+            ? "Invoice finalization — shared pack stock"
+            : "Invoice finalization",
+          reference_type: mv.isComboComponent
+            ? `invoice_combo:${mv.actualVariantId}:${seqIdx}`
+            : `invoice:${seqIdx}`,
+          reference_id: invoiceId,
+          reference_line_id: mv.invoiceItemId,
+        };
+      });
 
       if (batchAllocRows.length > 0) {
         const { data: insertedAllocs, error: allocInsertErr } = await auth.db
