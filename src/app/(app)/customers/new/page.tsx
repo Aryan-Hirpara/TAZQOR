@@ -242,7 +242,7 @@ export default function NewCustomerPage() {
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full text-[11px] font-medium bg-black text-[#E0FE52]">
-                  {meta.label} • {meta.packagingTag}
+                  {meta.label}
                 </span>
               </div>
 
@@ -364,7 +364,7 @@ export default function NewCustomerPage() {
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full text-[11px] font-medium bg-black text-[#E0FE52]">
-                  {meta.label} • {meta.packagingTag}
+                  {meta.label}
                 </span>
               </div>
 
@@ -399,11 +399,11 @@ export default function NewCustomerPage() {
                     Reseller Profile & Identity
                   </h2>
                   <p className="text-xs font-light text-neutral-500 mt-0.5">
-                    Independent reseller details for unpacked resale supply
+                    Independent reseller profile and distribution details
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full text-[11px] font-medium bg-black text-[#E0FE52]">
-                  {meta.label} • {meta.packagingTag}
+                  {meta.label}
                 </span>
               </div>
 
