@@ -444,7 +444,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                   {customer.status}
                 </span>
                 <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800">
-                  {categoryMeta.label} • {categoryMeta.packagingTag}
+                  {categoryMeta.label}
                 </span>
               </div>
               <h2 className="text-2xl sm:text-3xl font-semibold text-neutral-900 tracking-tight break-words">
