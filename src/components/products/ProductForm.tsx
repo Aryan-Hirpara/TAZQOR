@@ -100,7 +100,7 @@ const TIER_UI_CONFIG: Record<
     code: "WS",
     label: "Wholesaler",
     badge: "With Pkg",
-    pouchEmptyText: 'No pouch packages priced for Wholesaler yet.',
+    pouchEmptyText: 'No non-packaging items priced for Wholesaler yet.',
     bottleEmptyText: 'No bottle packages priced for Wholesaler yet.',
     reminder: "Wholesaler prices (With Packaging). Shares physical stock & SKU TQR-[PROD]-[SIZE]-[PCH|BTL].",
     capacityPlaceholder: "e.g. 1L or 5L",
@@ -114,7 +114,7 @@ const TIER_UI_CONFIG: Record<
     code: "RET",
     label: "Retailer",
     badge: "No Pkg",
-    pouchEmptyText: 'No pouch packages priced for Retailer yet.',
+    pouchEmptyText: 'No non-packaging items priced for Retailer yet.',
     bottleEmptyText: 'No bottle packages priced for Retailer yet.',
     reminder: "Retailer prices (Without Packaging). Shares physical stock & SKU TQR-[PROD]-[SIZE]-[PCH|BTL].",
     capacityPlaceholder: "e.g. 1L or 250ml",
@@ -128,7 +128,7 @@ const TIER_UI_CONFIG: Record<
     code: "RSL",
     label: "Reseller",
     badge: "No Pkg",
-    pouchEmptyText: 'No pouch packages priced for Reseller yet.',
+    pouchEmptyText: 'No non-packaging items priced for Reseller yet.',
     bottleEmptyText: 'No bottle packages priced for Reseller yet.',
     reminder: "Reseller prices (Without Packaging). Shares physical stock & SKU TQR-[PROD]-[SIZE]-[PCH|BTL].",
     capacityPlaceholder: "e.g. 5L or 25L",
@@ -173,6 +173,29 @@ const PRE_PACKED_UI_CONFIG: Record<
     capacityPlaceholder: "e.g. 250ml or 1L",
     costPlaceholder: "26.78",
     qtyPlaceholder: "10",
+    pillClass: "bg-sky-100/90 text-sky-800 border-sky-200",
+    badgeLabel: "Bottle",
+  },
+};
+
+const SECTION2_PKG_UI_CONFIG: Record<
+  PrePackedPackagingType,
+  {
+    label: string;
+    addLabel: string;
+    pillClass: string;
+    badgeLabel: string;
+  }
+> = {
+  pouch: {
+    label: "Non-Packaging",
+    addLabel: "Add Non-Packaging",
+    pillClass: "bg-emerald-100/90 text-emerald-800 border-emerald-200",
+    badgeLabel: "Non-Packaging",
+  },
+  bottle: {
+    label: "Bottle Packaging",
+    addLabel: "Add Bottle",
     pillClass: "bg-sky-100/90 text-sky-800 border-sky-200",
     badgeLabel: "Bottle",
   },
@@ -1449,10 +1472,10 @@ export function ProductForm({ productId }: { productId?: string }) {
                   </span>
                 </div>
 
-                {/* Active Tier Packages Categorized by Pouch & Bottle */}
+                {/* Active Tier Packages Categorized by Non-Packaging & Bottle */}
                 <div className="space-y-4">
                   {(["pouch", "bottle"] as const).map((pkgType) => {
-                    const pkgUi = PRE_PACKED_UI_CONFIG[pkgType];
+                    const pkgUi = SECTION2_PKG_UI_CONFIG[pkgType];
                     const indexedRows = activeTierRows
                       .map((pkg, idx) => ({ pkg, idx }))
                       .filter(({ pkg }) => pkg.packagingType === pkgType);
