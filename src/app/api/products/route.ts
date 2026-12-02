@@ -4,17 +4,8 @@ import { ComboRecipeItem, encodeComboRecipe } from "@/lib/products/combo-pack";
 import {
   buildBaseProductSku,
   buildVariantSkusForProduct,
-  extractBatchPrefix,
 } from "@/lib/identifiers/codes";
-
-function getIstTodayIso(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-}
+import { reconcileVariantStockLevel } from "@/lib/inventory/variant-stock";
 
 interface VariantInput {
   pack_size: string;
@@ -208,73 +199,27 @@ export async function POST(request: NextRequest) {
 
       // Opening stock batches apply strictly to Single Products (Combo Packs derive stock from items)
       if (insertedVariants && !hasComboRecipe) {
-        const mfgDateStr = getIstTodayIso();
-        const expiry = new Date(Date.now() + 730 * 86400000);
-        const expiryDateStr = expiry.toISOString().split("T")[0];
-
         for (let idx = 0; idx < insertedVariants.length; idx++) {
           const opening = Math.max(0, Number(variants[idx]?.opening_stock ?? 0) || 0);
           if (opening <= 0) continue;
 
           const variantRow = insertedVariants[idx];
-          const batchPrefix = extractBatchPrefix({
+          const stockRes = await reconcileVariantStockLevel({
+            db: auth.db,
+            businessId,
+            variantId: variantRow.id,
             variantSku: variantRow.sku,
             productName: prod.name,
             packSize: variantRow.pack_size,
+            unitCost: Number(variantRow.cost_price) || 0,
+            targetStock: opening,
+            openingNote: "Opening stock recorded on product creation",
           });
 
-          const { data: allocatedBatch, error: seqErr } = await auth.db.rpc(
-            "next_batch_number",
-            {
-              p_business_id: businessId,
-              p_variant_id: variantRow.id,
-              p_prefix: batchPrefix,
-              p_batch_date: mfgDateStr,
-            }
-          );
-
-          if (seqErr || !allocatedBatch) {
-            throw new Error(seqErr?.message || "Failed to allocate opening batch number.");
-          }
-
-          const { data: createdBatch, error: batchErr } = await auth.db
-            .from("batches")
-            .insert({
-              business_id: businessId,
-              product_variant_id: variantRow.id,
-              batch_number: String(allocatedBatch),
-              manufacturing_date: mfgDateStr,
-              expiry_date: expiryDateStr,
-              quantity_received: opening,
-              cost_per_unit: Number(variantRow.cost_price) || 0,
-              notes: "Opening stock recorded on product creation",
-            })
-            .select("id")
-            .single();
-
-          if (batchErr || !createdBatch) {
+          if (!stockRes.ok) {
             return NextResponse.json(
-              {
-                success: false,
-                error: batchErr?.message || "Product created, but opening stock batch failed.",
-              },
-              { status: 400 }
-            );
-          }
-
-          const { error: movErr } = await auth.db.from("stock_movements").insert({
-            business_id: businessId,
-            product_variant_id: variantRow.id,
-            batch_id: createdBatch.id,
-            movement_type: "opening_stock",
-            quantity: opening,
-            reason: "Opening stock balance",
-          });
-
-          if (movErr) {
-            return NextResponse.json(
-              { success: false, error: movErr.message },
-              { status: 400 }
+              { success: false, error: stockRes.error },
+              { status: stockRes.status }
             );
           }
         }

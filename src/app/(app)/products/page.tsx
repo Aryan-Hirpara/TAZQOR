@@ -16,7 +16,6 @@ import { formatINR } from "@/lib/formatting/currency";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
-  EditProductModal,
   EditVariantModal,
   VariantModalState,
 } from "@/components/ui/ProductEditModals";
@@ -24,7 +23,6 @@ import {
   getProducts,
   deleteProduct,
   deleteProductVariant,
-  updateProduct,
   updateProductVariant,
   addProductVariant,
   Product,
@@ -51,7 +49,6 @@ export default function ProductsPage() {
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
-  const [editProductTarget, setEditProductTarget] = useState<Product | null>(null);
   const [variantModalState, setVariantModalState] = useState<VariantModalState | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -113,28 +110,6 @@ export default function ProductsPage() {
     toast.success(`Pack size "${deleteVariantTarget.variant.pack_size || deleteVariantTarget.variant.name}" removed`);
     setDeleteVariantTarget(null);
     setRemoving(false);
-    await load();
-  };
-
-  const handleSaveProductEdit = async (values: {
-    name: string;
-    sku: string;
-    hsn: string;
-    category_id: string;
-    description: string;
-  }) => {
-    if (!editProductTarget) return;
-    setSavingEdit(true);
-    setEditError(null);
-    const res = await updateProduct(editProductTarget.id, values);
-    if (!res.success) {
-      setEditError(res.error || "Failed to update product");
-      setSavingEdit(false);
-      return;
-    }
-    toast.success(`Product "${values.name.trim()}" updated`);
-    setEditProductTarget(null);
-    setSavingEdit(false);
     await load();
   };
 
@@ -351,17 +326,13 @@ export default function ProductsPage() {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditError(null);
-                        setEditProductTarget(product);
-                      }}
+                    <Link
+                      href={`/products/${product.id}/edit`}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/80 hover:bg-black text-neutral-800 hover:text-white border border-white/90 text-xs font-medium transition-colors shrink-0 cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                       <span>Edit</span>
-                    </button>
+                    </Link>
 
                     <button
                       type="button"
@@ -626,18 +597,6 @@ export default function ProductsPage() {
           </div>
         )}
       </div>
-
-      <EditProductModal
-        product={editProductTarget}
-        categories={categories}
-        saving={savingEdit}
-        error={editError}
-        onSave={handleSaveProductEdit}
-        onClose={() => {
-          setEditProductTarget(null);
-          setEditError(null);
-        }}
-      />
 
       <EditVariantModal
         state={variantModalState}

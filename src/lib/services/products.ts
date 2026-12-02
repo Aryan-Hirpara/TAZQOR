@@ -6,6 +6,11 @@ import {
   parseComboRecipe,
 } from "@/lib/products/combo-pack";
 import { parseTierPricing } from "@/lib/products/tier-pricing";
+import {
+  mapProductRecordToEditorSource,
+  type ProductEditorSourceProduct,
+  type ProductVariantSaveInput,
+} from "@/lib/products/product-editor";
 
 export interface ProductVariant {
   id: string;
@@ -223,6 +228,85 @@ export async function createProduct(data: {
     throw new Error(payload?.error || `Failed to create product (${res.status})`);
   }
   return payload.product;
+}
+
+export async function getProductForEdit(
+  id: string
+): Promise<ProductEditorSourceProduct | null> {
+  try {
+    const supabase = createClient();
+    const { data: prod, error } = await supabase
+      .from("products")
+      .select("*, categories(name), product_variants(*, tax_rates(rate))")
+      .eq("id", id)
+      .neq("status", "archived")
+      .maybeSingle();
+
+    if (!error && prod) {
+      const rawVariants = (prod.product_variants || []) as any[];
+      const variantIds = rawVariants.map((v) => v.id).filter(Boolean);
+
+      const [{ data: stockRows }, comboRes] = await Promise.all([
+        variantIds.length > 0
+          ? supabase
+              .from("v_stock_summary")
+              .select("product_variant_id, total_quantity_on_hand")
+              .in("product_variant_id", variantIds)
+          : Promise.resolve({ data: [] as any[] }),
+        variantIds.length > 0
+          ? supabase
+              .from("combo_pack_items" as any)
+              .select("component_variant_id, quantity")
+              .in("combo_variant_id", variantIds)
+          : Promise.resolve({ data: [] as any[], error: null }),
+      ]);
+
+      return mapProductRecordToEditorSource({
+        prod,
+        stockRows,
+        comboRows: comboRes.data,
+        comboQueryError: comboRes.error,
+      });
+    }
+  } catch {
+    // Fall back to authenticated server API route below
+  }
+
+  try {
+    const res = await fetch(`/api/products/${id}`, { cache: "no-store" });
+    const payload = await res.json().catch(() => null);
+    if (res.ok && payload?.success && payload?.product) {
+      return payload.product as ProductEditorSourceProduct;
+    }
+  } catch {
+    // Ignored
+  }
+
+  return null;
+}
+
+export async function updateFullProduct(
+  id: string,
+  data: {
+    name: string;
+    sku: string;
+    hsn?: string;
+    description?: string;
+    category_id?: string;
+    combo_items?: ComboRecipeItem[];
+    tier_pricing?: string;
+    variants: ProductVariantSaveInput[];
+  }
+): Promise<void> {
+  const res = await fetch(`/api/products/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok || !payload?.success) {
+    throw new Error(payload?.error || `Failed to update product (${res.status})`);
+  }
 }
 
 export async function updateProduct(

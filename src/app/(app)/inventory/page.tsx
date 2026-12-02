@@ -16,6 +16,7 @@ import {
   Layers,
   ShieldAlert,
   Droplets,
+  Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -38,6 +39,7 @@ const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
 interface BatchItem {
   id: string;
+  product_id: string;
   product_variant_id: string;
   batch_number: string;
   product_name: string;
@@ -113,7 +115,7 @@ export default function InventoryPage() {
       const [{ data: bData, error: bErr }, { data: stockBalData }] = await Promise.all([
         supabase
           .from("batches")
-          .select("id, batch_number, manufacturing_date, expiry_date, quantity_received, cost_per_unit, product_variant_id, product_variants(name, sku, cost_price, products(name))")
+          .select("id, batch_number, manufacturing_date, expiry_date, quantity_received, cost_per_unit, product_variant_id, product_variants(product_id, name, sku, cost_price, products(id, name))")
           .eq("business_id", BUSINESS_ID)
           .order("expiry_date", { ascending: true }),
         supabase
@@ -135,6 +137,7 @@ export default function InventoryPage() {
           const remaining = onHandMap.has(b.id) ? onHandMap.get(b.id)! : 0;
           return {
             id: b.id,
+            product_id: pv?.product_id || pv?.products?.id || "",
             product_variant_id: b.product_variant_id,
             batch_number: b.batch_number,
             product_name: prod,
@@ -558,7 +561,8 @@ export default function InventoryPage() {
                     <th className="py-4 px-4 text-right font-normal">Received</th>
                     <th className="py-4 px-4 text-right font-normal">On Hand</th>
                     <th className="py-4 px-4 text-right font-normal">Cost / Unit</th>
-                    <th className="py-4 px-6 text-right font-normal">Total Value</th>
+                    <th className="py-4 px-4 text-right font-normal">Total Value</th>
+                    <th className="py-4 px-6 text-right font-normal">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/50">
@@ -597,7 +601,20 @@ export default function InventoryPage() {
                         </span>
                       </td>
                       <td className="py-4 px-4 text-right font-light text-neutral-700">{formatINR(b.cost_per_unit)}</td>
-                      <td className="py-4 px-6 text-right font-medium text-neutral-900">{formatINR(b.qty_remaining * b.cost_per_unit)}</td>
+                      <td className="py-4 px-4 text-right font-medium text-neutral-900">{formatINR(b.qty_remaining * b.cost_per_unit)}</td>
+                      <td className="py-4 px-6 text-right">
+                        {b.product_id ? (
+                          <Link
+                            href={`/products/${b.product_id}/edit`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 hover:bg-black text-neutral-800 hover:text-white border border-white/90 text-[11px] font-medium transition-colors"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit Product</span>
+                          </Link>
+                        ) : (
+                          <span className="text-neutral-300">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
