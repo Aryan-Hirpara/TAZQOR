@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { encodeComboRecipe } from "@/lib/products/combo-pack";
-import { encodeTierPricing } from "@/lib/products/tier-pricing";
+import { encodeTierPricing, parseTierPricing } from "@/lib/products/tier-pricing";
 import {
   buildStandardProductPayload,
   hydrateProductFormState,
@@ -191,5 +191,166 @@ describe("product editor hydration and payload assembly", () => {
     ]);
     expect(hydrated.comboSellingPrice).toBe(200);
     expect(hydrated.description).toBe("Best value combo");
+  });
+
+  it("categorizes pre-packed inventory into Pouch and Bottle and supports both side by side", () => {
+    const dishWashSource: ProductEditorSourceProduct = {
+      id: "prod-dw",
+      name: "Dish wash ( lemon )",
+      sku: "TQR-DW",
+      hsn: "",
+      description: "",
+      category_id: "cat-dw",
+      category_name: "Dish Wash",
+      image_url: encodeTierPricing({
+        tiers: { "TQR-DW-250M": { retail_price: 45 } },
+        pre_packed_meta: { "TQR-DW-250M": "bottle" },
+      }),
+      variants: [
+        {
+          id: "var-dw-250",
+          name: "250ml",
+          sku: "TQR-DW-250M",
+          pack_size: "250ml",
+          cost_price: 26.78,
+          selling_price: 45,
+          tax_rate: 18,
+          current_stock: 4,
+        },
+      ],
+    };
+
+    const hydrated = hydrateProductFormState(dishWashSource);
+    expect(hydrated.prePackedPackages).toHaveLength(1);
+    expect(hydrated.prePackedPackages[0].packagingType).toBe("bottle");
+
+    // User keeps 250ml Bottle (Qty 4) and adds 250ml Pouch (Qty 10) simultaneously
+    hydrated.prePackedPackages.push({
+      id: "pp-new-pouch",
+      packagingType: "pouch",
+      capacity: "250ml",
+      quantity: 10,
+      cost_price: 22.5,
+    });
+
+    const payload = buildStandardProductPayload({
+      baseSku: hydrated.sku,
+      hasBulkLiquid: hydrated.hasBulkLiquid,
+      bulkLiquidVariantId: hydrated.bulkLiquidVariantId,
+      bulkLiquidLiters: hydrated.bulkLiquidLiters,
+      bulkLiquidCostPerLiter: hydrated.bulkLiquidCostPerLiter,
+      prePackedPackages: hydrated.prePackedPackages,
+      wholesalerPackages: hydrated.wholesalerPackages,
+      retailerPackages: hydrated.retailerPackages,
+      resellerPackages: hydrated.resellerPackages,
+    });
+
+    const bottleVar = payload.variants.find((v) => v.sku === "TQR-DW-250M");
+    const pouchVar = payload.variants.find((v) => v.sku === "TQR-DW-STK-PCH-250ML");
+    expect(bottleVar?.opening_stock).toBe(4);
+    expect(pouchVar).toMatchObject({
+      pack_size: "250ml",
+      name: "250ml (Pre-Packed Pouch)",
+      cost_price: 22.5,
+      opening_stock: 10,
+    });
+
+    const parsedMeta = parseTierPricing(payload.tier_pricing);
+    expect(parsedMeta?.pre_packed_meta).toMatchObject({
+      "TQR-DW-250M": "bottle",
+      "TQR-DW-STK-PCH-250ML": "pouch",
+    });
+
+    // Re-hydrating splits Pouch and Bottle cleanly back into both buckets
+    const rehydrated = hydrateProductFormState({
+      ...dishWashSource,
+      image_url: payload.tier_pricing,
+      variants: [
+        ...dishWashSource.variants,
+        {
+          id: "var-dw-pouch",
+          name: pouchVar!.name,
+          sku: pouchVar!.sku,
+          pack_size: pouchVar!.pack_size,
+          cost_price: pouchVar!.cost_price,
+          selling_price: pouchVar!.selling_price,
+          tax_rate: 18,
+          current_stock: 10,
+        },
+      ],
+    });
+    expect(rehydrated.prePackedPackages.map((r) => [r.packagingType, r.capacity, r.quantity])).toEqual([
+      ["bottle", "250ml", 4],
+      ["pouch", "250ml", 10],
+    ]);
+    // Dedicated -STK-PCH- internal row must stay out of Section 2 customer pricing tabs
+    expect(rehydrated.retailerPackages.map((r) => r.sku)).toEqual(["TQR-DW-250M"]);
+  });
+
+  it("prevents existing Retail WOP variants from swallowing a newly added Bottle row on Laundry Liquid", () => {
+    const llSource: ProductEditorSourceProduct = {
+      id: "prod-ll",
+      name: "Laundry Liquid ( lavender )",
+      sku: "TQR-LL",
+      hsn: "",
+      description: "",
+      category_id: "cat-ll",
+      category_name: "Laundry Liquid",
+      image_url: null,
+      variants: [
+        {
+          id: "v-ws-1l",
+          name: "1L (Wholesale WP)",
+          sku: "TQR-LL-WS-1L",
+          pack_size: "1L",
+          cost_price: 50.3,
+          selling_price: 58,
+          tax_rate: 18,
+          current_stock: 6,
+        },
+        {
+          id: "v-ret-1l",
+          name: "1L (Retail WOP)",
+          sku: "TQR-LL-RET-1L",
+          pack_size: "1L",
+          cost_price: 46.8,
+          selling_price: 62,
+          tax_rate: 18,
+          current_stock: 0,
+        },
+      ],
+    };
+
+    const hydrated = hydrateProductFormState(llSource);
+    expect(hydrated.prePackedPackages[0].packagingType).toBe("pouch");
+
+    hydrated.prePackedPackages.push({
+      id: "pp-ll-btl",
+      packagingType: "bottle",
+      capacity: "1L",
+      quantity: 8,
+      cost_price: 55,
+    });
+
+    const payload = buildStandardProductPayload({
+      baseSku: hydrated.sku,
+      hasBulkLiquid: false,
+      bulkLiquidLiters: "",
+      bulkLiquidCostPerLiter: "",
+      prePackedPackages: hydrated.prePackedPackages,
+      wholesalerPackages: hydrated.wholesalerPackages,
+      retailerPackages: hydrated.retailerPackages,
+      resellerPackages: hydrated.resellerPackages,
+    });
+
+    const ret1L = payload.variants.find((v) => v.sku === "TQR-LL-RET-1L");
+    const newBottle = payload.variants.find((v) => v.sku === "TQR-LL-STK-BTL-1L");
+    expect(ret1L?.opening_stock).toBe(0);
+    expect(newBottle).toMatchObject({
+      pack_size: "1L",
+      name: "1L (Pre-Packed Bottle)",
+      cost_price: 55,
+      opening_stock: 8,
+    });
   });
 });

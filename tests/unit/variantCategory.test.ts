@@ -8,6 +8,7 @@ import {
   getVariantCategory,
   isInternalStockVariant,
   parsePackLiters,
+  resolveVariantPackagingType,
   supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
 
@@ -158,5 +159,36 @@ describe("variant category filtering and pricing", () => {
     expect(supportsGeneralPackaging("retailer")).toBe(true);
     expect(supportsGeneralPackaging("reseller")).toBe(true);
     expect(supportsGeneralPackaging("wholesaler")).toBe(false);
+  });
+
+  it("recognizes Pouch and Bottle internal variants and pre-packed metadata", () => {
+    const pouchInternal = {
+      id: "stk-pch",
+      product_id: "prod-dw",
+      name: "250ml (Pre-Packed Pouch)",
+      pack_size: "250ml",
+      sku: "TQR-DW-STK-PCH-250ML",
+      cost_price: 22,
+      selling_price: 22,
+      current_stock: 10,
+    };
+    const bottleInternal = {
+      id: "stk-btl",
+      product_id: "prod-ll",
+      name: "1L (Pre-Packed Bottle)",
+      pack_size: "1L",
+      sku: "TQR-LL-STK-BTL-1L",
+      cost_price: 55,
+      selling_price: 55,
+      current_stock: 5,
+    };
+
+    expect(isInternalStockVariant(pouchInternal)).toBe(true);
+    expect(isInternalStockVariant(bottleInternal)).toBe(true);
+    expect(resolveVariantPackagingType(pouchInternal)).toBe("pouch");
+    expect(resolveVariantPackagingType(bottleInternal)).toBe("bottle");
+    expect(
+      resolveVariantPackagingType(LAUNDRY_VARIANTS[6], { "TQR-DW-250M": "bottle" })
+    ).toBe("bottle");
   });
 });

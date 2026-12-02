@@ -1,4 +1,5 @@
 import type { CustomerCategory } from "@/lib/customers/customer-category";
+import type { PrePackedPackagingType } from "@/lib/products/tier-pricing";
 
 export interface CategoryVariantLike {
   id: string;
@@ -28,8 +29,33 @@ export function isInternalStockVariant(v: Pick<CategoryVariantLike, "sku" | "nam
   return (
     isBulkLiquidVariant(v) ||
     skuUpper.includes("-STK-") ||
-    nameLower.includes("(pre-packed stock)")
+    nameLower.includes("(pre-packed")
   );
+}
+
+/**
+ * Resolves the physical packaging type ("pouch" | "bottle") for a ready-made stock variant
+ * using explicit `pre_packed_meta` entries first, then SKU/name markers.
+ */
+export function resolveVariantPackagingType(
+  v: { sku?: string | null; name?: string | null; pack_size?: string | null },
+  prePackedMeta?: Record<string, PrePackedPackagingType>
+): PrePackedPackagingType | null {
+  const skuUpper = (v.sku || "").trim().toUpperCase();
+  if (skuUpper && prePackedMeta) {
+    const direct = prePackedMeta[skuUpper];
+    if (direct === "pouch" || direct === "bottle") return direct;
+  }
+
+  const combinedLower = `${v.sku || ""} ${v.name || ""} ${v.pack_size || ""}`.toLowerCase();
+  if (skuUpper.includes("-PCH-") || combinedLower.includes("pouch")) {
+    return "pouch";
+  }
+  if (skuUpper.includes("-BTL-") || combinedLower.includes("bottle")) {
+    return "bottle";
+  }
+
+  return null;
 }
 
 export function getVariantCategory(

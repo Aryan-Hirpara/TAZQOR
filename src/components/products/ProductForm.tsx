@@ -36,6 +36,7 @@ import {
   hydrateProductFormState,
   type PrePackedStockRow,
 } from "@/lib/products/product-editor";
+import type { PrePackedPackagingType } from "@/lib/products/tier-pricing";
 import { isInternalStockVariant } from "@/lib/products/variant-category";
 import {
   createProduct,
@@ -125,6 +126,44 @@ const TIER_UI_CONFIG: Record<
     costPlaceholder: "234.00",
     sellPlaceholder: "280.00",
     Icon: Handshake,
+  },
+};
+
+const PRE_PACKED_UI_CONFIG: Record<
+  PrePackedPackagingType,
+  {
+    label: string;
+    subtitle: string;
+    addLabel: string;
+    emptyText: string;
+    capacityPlaceholder: string;
+    costPlaceholder: string;
+    qtyPlaceholder: string;
+    pillClass: string;
+    badgeLabel: string;
+  }
+> = {
+  pouch: {
+    label: "Pouch Packaging",
+    subtitle: "Sealed stand-up / spout pouches already ready on hand",
+    addLabel: "Add Pouch",
+    emptyText: "No pre-packed pouches added yet.",
+    capacityPlaceholder: "e.g. 1L or 500ml",
+    costPlaceholder: "50.30",
+    qtyPlaceholder: "10",
+    pillClass: "bg-emerald-100/90 text-emerald-800 border-emerald-200",
+    badgeLabel: "Pouch",
+  },
+  bottle: {
+    label: "Bottle Packaging",
+    subtitle: "Filled & sealed bottles already ready on hand",
+    addLabel: "Add Bottle",
+    emptyText: "No pre-packed bottles added yet.",
+    capacityPlaceholder: "e.g. 250ml or 1L",
+    costPlaceholder: "26.78",
+    qtyPlaceholder: "10",
+    pillClass: "bg-sky-100/90 text-sky-800 border-sky-200",
+    badgeLabel: "Bottle",
   },
 };
 
@@ -415,11 +454,12 @@ export function ProductForm({ productId }: { productId?: string }) {
     comboSlots.every((slot) => Boolean(slot.variantId) && slot.quantity >= 1);
 
   // Section 1 Pre-Packed Handlers
-  const addPrePackedRow = () => {
+  const addPrePackedRow = (packagingType: PrePackedPackagingType) => {
     setPrePackedPackages((prev) => [
       ...prev,
       {
-        id: `pp-${Date.now()}-${prev.length}`,
+        id: `pp-${packagingType}-${Date.now()}-${prev.length}`,
+        packagingType,
         capacity: "",
         quantity: "",
         cost_price: "",
@@ -1076,128 +1116,165 @@ export function ProductForm({ productId }: { productId?: string }) {
                   )}
                 </div>
 
-                {/* Part B: Pre-Packed Ready-Made Packages on Hand */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-semibold text-neutral-900">
-                        Pre-Packed Ready Stock on Hand (Already Sealed)
-                      </h3>
-                      <p className="text-[11px] text-neutral-500 font-light">
-                        Only enter packages already sealed on your shelf (e.g. 10 pouches of 1L). Leave empty if none are packed.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={addPrePackedRow}
-                      className="flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-black text-white text-xs font-medium hover:bg-neutral-800 transition-all cursor-pointer shrink-0 shadow-sm"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Pre-Packed</span>
-                    </button>
+                {/* Part B: Pre-Packed Ready-Made Packages on Hand (Pouch vs Bottle) */}
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-xs font-semibold text-neutral-900">
+                      Pre-Packed Ready Stock on Hand (Already Sealed)
+                    </h3>
+                    <p className="text-[11px] text-neutral-500 font-light">
+                      Categorised into Pouch Packaging and Bottle Packaging. Leave a category empty if none are packed.
+                    </p>
                   </div>
 
-                  {prePackedPackages.length === 0 ? (
-                    <div className="p-6 rounded-[22px] border border-dashed border-black/10 text-center text-xs text-neutral-400 bg-white/40">
-                      No pre-packed packages added yet.
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {prePackedPackages.map((pkg, idx) => (
+                  <div className="space-y-4">
+                    {(["pouch", "bottle"] as const).map((pkgType) => {
+                      const cfg = PRE_PACKED_UI_CONFIG[pkgType];
+                      const indexedRows = prePackedPackages
+                        .map((pkg, idx) => ({ pkg, idx }))
+                        .filter(({ pkg }) => pkg.packagingType === pkgType);
+                      const totalUnits = indexedRows.reduce(
+                        (sum, { pkg }) => sum + (Number(pkg.quantity) || 0),
+                        0
+                      );
+
+                      return (
                         <div
-                          key={pkg.id || idx}
-                          className="p-4 rounded-[22px] bg-white/70 border border-black/5 hover:border-black/10 transition-all grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                          key={pkgType}
+                          className="p-4 sm:p-5 rounded-[22px] bg-white/60 border border-black/5 space-y-3"
                         >
-                          <div className="sm:col-span-5 min-w-0">
-                            <label className="block text-xs font-normal text-neutral-700 mb-1.5">
-                              Package Capacity / Size *
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={pkg.capacity}
-                              onChange={(e) => {
-                                const copy = [...prePackedPackages];
-                                copy[idx].capacity = e.target.value;
-                                setPrePackedPackages(copy);
-                              }}
-                              placeholder="e.g. 1 Liter Pouch"
-                              className="w-full h-11 px-4 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
-                            />
-                          </div>
-
-                          <div className="sm:col-span-3 min-w-0">
-                            <label className="block text-xs font-normal text-neutral-700 mb-1.5">
-                              Cost Price / Pack (₹) *
-                            </label>
-                            <div className="relative">
-                              <span className="absolute left-4 top-3 text-xs text-neutral-400 select-none">
-                                ₹
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${cfg.pillClass}`}
+                              >
+                                <Package className="w-3 h-3" />
+                                <span>{cfg.label}</span>
                               </span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                value={pkg.cost_price}
-                                onChange={(e) => {
-                                  const nextCost: number | "" =
-                                    e.target.value === "" ? "" : Number(e.target.value);
-                                  const copy = [...prePackedPackages];
-                                  copy[idx].cost_price = nextCost;
-                                  setPrePackedPackages(copy);
-                                  if (pkg.variantId) {
-                                    const syncTierCost = (rows: CategoryPackageRow[]) =>
-                                      rows.map((r) =>
-                                        r.variantId === pkg.variantId ? { ...r, cost_price: nextCost } : r
-                                      );
-                                    setWholesalerPackages(syncTierCost);
-                                    setRetailerPackages(syncTierCost);
-                                    setResellerPackages(syncTierCost);
-                                  }
-                                }}
-                                placeholder="49.80"
-                                className="w-full h-11 pl-8 pr-4 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
-                              />
+                              <span className="text-[11px] text-neutral-500 font-light truncate">
+                                {cfg.subtitle}
+                              </span>
+                              {indexedRows.length > 0 && (
+                                <span className="px-2 py-0.5 rounded-full bg-black/[0.06] text-neutral-700 text-[10px] font-medium">
+                                  {indexedRows.length} {indexedRows.length === 1 ? "pack" : "packs"} • {totalUnits} units
+                                </span>
+                              )}
                             </div>
-                          </div>
 
-                          <div className="sm:col-span-3 min-w-0">
-                            <label className="block text-xs font-normal text-neutral-700 mb-1.5">
-                              Quantity on Hand *
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              aria-label={`Pre-packed quantity row ${idx + 1}`}
-                              value={pkg.quantity}
-                              onChange={(e) => {
-                                const copy = [...prePackedPackages];
-                                copy[idx].quantity =
-                                  e.target.value === "" ? "" : Number(e.target.value);
-                                setPrePackedPackages(copy);
-                              }}
-                              placeholder="10"
-                              className="w-full h-11 px-4 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
-                            />
-                          </div>
-
-                          <div className="sm:col-span-1 flex items-center justify-end sm:pt-6">
                             <button
                               type="button"
-                              onClick={() => removePrePackedRow(idx)}
-                              aria-label="Remove pre-packed stock row"
-                              className="w-10 h-10 rounded-full flex items-center justify-center text-neutral-400 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
-                              title="Remove package"
+                              onClick={() => addPrePackedRow(pkgType)}
+                              className="flex items-center gap-1.5 px-3.5 h-8 rounded-full bg-black text-white text-xs font-medium hover:bg-neutral-800 transition-all cursor-pointer shrink-0 shadow-sm"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>{cfg.addLabel}</span>
                             </button>
                           </div>
+
+                          {indexedRows.length === 0 ? (
+                            <div className="p-4 rounded-[18px] border border-dashed border-black/10 text-center text-xs text-neutral-400 bg-white/40">
+                              {cfg.emptyText}
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              {indexedRows.map(({ pkg, idx }) => (
+                                <div
+                                  key={pkg.id || idx}
+                                  className="p-3.5 rounded-[18px] bg-white/80 border border-black/5 hover:border-black/10 transition-all grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                                >
+                                  <div className="sm:col-span-5 min-w-0">
+                                    <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                                      Package Capacity / Size *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      value={pkg.capacity}
+                                      onChange={(e) => {
+                                        const copy = [...prePackedPackages];
+                                        copy[idx].capacity = e.target.value;
+                                        setPrePackedPackages(copy);
+                                      }}
+                                      placeholder={cfg.capacityPlaceholder}
+                                      className="w-full h-11 px-4 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                                    />
+                                  </div>
+
+                                  <div className="sm:col-span-3 min-w-0">
+                                    <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                                      Cost Price / {cfg.badgeLabel} (₹) *
+                                    </label>
+                                    <div className="relative">
+                                      <span className="absolute left-4 top-3 text-xs text-neutral-400 select-none">
+                                        ₹
+                                      </span>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={pkg.cost_price}
+                                        onChange={(e) => {
+                                          const nextCost: number | "" =
+                                            e.target.value === "" ? "" : Number(e.target.value);
+                                          const copy = [...prePackedPackages];
+                                          copy[idx].cost_price = nextCost;
+                                          setPrePackedPackages(copy);
+                                          if (pkg.variantId) {
+                                            const syncTierCost = (rows: CategoryPackageRow[]) =>
+                                              rows.map((r) =>
+                                                r.variantId === pkg.variantId ? { ...r, cost_price: nextCost } : r
+                                              );
+                                            setWholesalerPackages(syncTierCost);
+                                            setRetailerPackages(syncTierCost);
+                                            setResellerPackages(syncTierCost);
+                                          }
+                                        }}
+                                        placeholder={cfg.costPlaceholder}
+                                        className="w-full h-11 pl-8 pr-4 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="sm:col-span-3 min-w-0">
+                                    <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                                      Quantity on Hand *
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      aria-label={`Pre-packed ${pkgType} quantity ${idx + 1}`}
+                                      value={pkg.quantity}
+                                      onChange={(e) => {
+                                        const copy = [...prePackedPackages];
+                                        copy[idx].quantity =
+                                          e.target.value === "" ? "" : Number(e.target.value);
+                                        setPrePackedPackages(copy);
+                                      }}
+                                      placeholder={cfg.qtyPlaceholder}
+                                      className="w-full h-11 px-4 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                                    />
+                                  </div>
+
+                                  <div className="sm:col-span-1 flex items-center justify-end sm:pt-6">
+                                    <button
+                                      type="button"
+                                      onClick={() => removePrePackedRow(idx)}
+                                      aria-label={`Remove ${pkgType} stock row`}
+                                      className="w-10 h-10 rounded-full flex items-center justify-center text-neutral-400 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
+                                      title={`Remove ${cfg.badgeLabel.toLowerCase()} stock`}
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
@@ -1309,20 +1386,37 @@ export function ProductForm({ productId }: { productId?: string }) {
                                   Variant SKU
                                 </label>
                                 <span className="text-[10px] text-neutral-400">
-                                  {pkg.preserveUniversal ? "Universal" : "Auto"}
+                                  {pkg.variantId
+                                    ? pkg.preserveUniversal
+                                      ? "Universal • Locked"
+                                      : "Locked"
+                                    : pkg.preserveUniversal
+                                    ? "Universal"
+                                    : "Auto"}
                                 </span>
                               </div>
                               <input
                                 type="text"
+                                readOnly={Boolean(pkg.variantId)}
+                                title={
+                                  pkg.variantId
+                                    ? "Existing variant SKUs are permanent after creation"
+                                    : undefined
+                                }
                                 value={pkg.sku}
-                                onChange={(e) =>
+                                onChange={(e) => {
+                                  if (pkg.variantId) return;
                                   updateTierRow(activeCategoryTab, idx, {
                                     sku: e.target.value.toUpperCase(),
                                     skuManual: true,
-                                  })
-                                }
+                                  });
+                                }}
                                 placeholder={activeTierCfg.skuPlaceholder}
-                                className="w-full h-11 px-4 text-xs font-mono bg-white/85 rounded-full border border-black/10 text-neutral-800 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                                className={`w-full h-11 px-4 text-xs font-mono rounded-full border border-black/10 focus:outline-none focus:ring-2 focus:ring-[#D4F732] ${
+                                  pkg.variantId
+                                    ? "bg-neutral-100/80 text-neutral-500 cursor-not-allowed"
+                                    : "bg-white/85 text-neutral-800"
+                                }`}
                               />
                             </div>
 

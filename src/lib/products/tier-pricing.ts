@@ -1,5 +1,7 @@
 export const TIER_PRICING_PREFIX = "tier-pricing:v1:";
 
+export type PrePackedPackagingType = "pouch" | "bottle";
+
 export interface TierPriceItem {
   wholesale_price?: number;
   reseller_price?: number;
@@ -14,6 +16,8 @@ export interface TierPricingData {
     retail_selling_price?: number;
     wholesale_selling_price?: number;
   };
+  /** Maps uppercase variant SKUs with ready-made stock to "pouch" or "bottle". */
+  pre_packed_meta?: Record<string, PrePackedPackagingType>;
 }
 
 export function encodeTierPricing(data: TierPricingData): string {

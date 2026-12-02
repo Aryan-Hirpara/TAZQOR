@@ -34,6 +34,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { createClient } from "@/lib/supabase/client";
+import { parseTierPricing, type PrePackedPackagingType } from "@/lib/products/tier-pricing";
+import { resolveVariantPackagingType } from "@/lib/products/variant-category";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -45,6 +47,7 @@ interface BatchItem {
   product_name: string;
   variant_name: string;
   sku: string;
+  packaging_type?: PrePackedPackagingType | null;
   mfg_date: string;
   expiry_date: string;
   qty_received: number;
@@ -115,7 +118,7 @@ export default function InventoryPage() {
       const [{ data: bData, error: bErr }, { data: stockBalData }] = await Promise.all([
         supabase
           .from("batches")
-          .select("id, batch_number, manufacturing_date, expiry_date, quantity_received, cost_per_unit, product_variant_id, product_variants(product_id, name, sku, cost_price, products(id, name))")
+          .select("id, batch_number, manufacturing_date, expiry_date, quantity_received, cost_per_unit, product_variant_id, product_variants(product_id, name, pack_size, sku, cost_price, products(id, name, image_url))")
           .eq("business_id", BUSINESS_ID)
           .order("expiry_date", { ascending: true }),
         supabase
@@ -135,6 +138,10 @@ export default function InventoryPage() {
           const prod = pv?.products?.name || "Product";
           const varN = pv?.name || "Standard";
           const remaining = onHandMap.has(b.id) ? onHandMap.get(b.id)! : 0;
+          const tierMeta = parseTierPricing(pv?.products?.image_url);
+          const packagingType = pv
+            ? resolveVariantPackagingType(pv, tierMeta?.pre_packed_meta)
+            : null;
           return {
             id: b.id,
             product_id: pv?.product_id || pv?.products?.id || "",
@@ -143,6 +150,7 @@ export default function InventoryPage() {
             product_name: prod,
             variant_name: varN,
             sku: pv?.sku || "—",
+            packaging_type: packagingType,
             mfg_date: b.manufacturing_date || "—",
             expiry_date: b.expiry_date || "—",
             qty_received: Number(b.quantity_received) || 0,
@@ -580,9 +588,13 @@ export default function InventoryPage() {
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
                               💧 Loose Refill
                             </span>
-                          ) : b.variant_name?.toLowerCase().includes("pouch") || b.sku?.toLowerCase().includes("pch") ? (
+                          ) : b.packaging_type === "pouch" || b.variant_name?.toLowerCase().includes("pouch") || b.sku?.toLowerCase().includes("pch") ? (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
                               📦 Pouch Pack
+                            </span>
+                          ) : b.packaging_type === "bottle" || b.variant_name?.toLowerCase().includes("bottle") || b.sku?.toLowerCase().includes("btl") ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
+                              🧴 Bottle Pack
                             </span>
                           ) : b.variant_name?.toLowerCase().includes("can") ? (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-200">

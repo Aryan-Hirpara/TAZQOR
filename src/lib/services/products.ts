@@ -5,7 +5,8 @@ import {
   encodeComboRecipe,
   parseComboRecipe,
 } from "@/lib/products/combo-pack";
-import { parseTierPricing } from "@/lib/products/tier-pricing";
+import { parseTierPricing, type PrePackedPackagingType } from "@/lib/products/tier-pricing";
+import { resolveVariantPackagingType } from "@/lib/products/variant-category";
 import {
   mapProductRecordToEditorSource,
   type ProductEditorSourceProduct,
@@ -28,6 +29,7 @@ export interface ProductVariant {
   stock_status?: string;
   is_combo?: boolean;
   combo_items?: ComboRecipeItem[];
+  packaging_type?: PrePackedPackagingType | null;
 }
 
 export interface Product {
@@ -113,6 +115,9 @@ export async function getProducts(query?: { search?: string; categoryId?: string
               : stock?.stock_status || "out_of_stock",
             is_combo: isCombo,
             combo_items: isCombo ? productLevelRecipe! : undefined,
+            packaging_type: isCombo
+              ? null
+              : resolveVariantPackagingType(v, tierPricing?.pre_packed_meta),
           };
         });
 

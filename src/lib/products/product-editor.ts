@@ -1,10 +1,15 @@
 import { buildBaseProductSku } from "@/lib/identifiers/codes";
 import { ComboRecipeItem, parseComboRecipe } from "@/lib/products/combo-pack";
-import { encodeTierPricing, parseTierPricing } from "@/lib/products/tier-pricing";
+import {
+  encodeTierPricing,
+  parseTierPricing,
+  type PrePackedPackagingType,
+} from "@/lib/products/tier-pricing";
 import {
   getVariantCategory,
   isBulkLiquidVariant,
   isInternalStockVariant,
+  resolveVariantPackagingType,
 } from "@/lib/products/variant-category";
 
 export type EntryMode = "single" | "combo";
@@ -13,6 +18,7 @@ export interface PrePackedStockRow {
   id: string;
   variantId?: string;
   sku?: string;
+  packagingType: PrePackedPackagingType;
   capacity: string;
   quantity: number | "";
   cost_price: number | "";
@@ -221,10 +227,16 @@ export function hydrateProductFormState(
     const isInternalStk = isInternalStockVariant(v);
 
     if (stock > 0 || isInternalStk) {
+      const resolvedPkg = resolveVariantPackagingType(v, tierPricing?.pre_packed_meta);
+      const hintLower = `${source.name || ""} ${source.category_name || ""}`.toLowerCase();
+      const defaultPackagingType: PrePackedPackagingType =
+        resolvedPkg ?? (hintLower.includes("laundry") ? "pouch" : "bottle");
+
       prePackedPackages.push({
         id: `pp-existing-${v.id}`,
         variantId: v.id,
         sku: v.sku,
+        packagingType: defaultPackagingType,
         capacity,
         quantity: stock,
         cost_price: cost,
@@ -365,8 +377,13 @@ export function buildStandardProductPayload(input: {
   }
 
   const usedPrePackedIndices = new Set<number>();
+  const usedSkus = new Set<string>(variants.map((v) => v.sku.toUpperCase()));
+  const prePackedMeta: Record<string, PrePackedPackagingType> = {};
 
-  const claimStockForRow = (pkg: CategoryPackageRow): number => {
+  const claimStockForRow = (
+    pkg: CategoryPackageRow,
+    tier: "wholesaler" | "retailer" | "reseller"
+  ): { openingStock: number; claimedPackagingType?: PrePackedPackagingType } => {
     // 1) Exact variantId link takes precedence (for pre-loaded stock rows)
     if (pkg.variantId) {
       const exactIdx = activePrePacked.findIndex(
@@ -374,29 +391,70 @@ export function buildStandardProductPayload(input: {
       );
       if (exactIdx !== -1) {
         usedPrePackedIndices.add(exactIdx);
-        return Math.max(0, Number(activePrePacked[exactIdx].quantity) || 0);
+        return {
+          openingStock: Math.max(0, Number(activePrePacked[exactIdx].quantity) || 0),
+          claimedPackagingType: activePrePacked[exactIdx].packagingType,
+        };
       }
     }
-    // 2) Fallback: capacity match for newly added pre-packed rows or newly added packages
-    const capIdx = activePrePacked.findIndex(
-      (pp, i) =>
-        !usedPrePackedIndices.has(i) &&
-        !pp.variantId &&
-        isCapacityMatch(pp.capacity, pkg.capacity)
-    );
-    if (capIdx !== -1) {
-      usedPrePackedIndices.add(capIdx);
-      return Math.max(0, Number(activePrePacked[capIdx].quantity) || 0);
+
+    const rowCost = pkg.cost_price === "" ? null : Number(pkg.cost_price);
+    const matchesCost = (pp: PrePackedStockRow) => {
+      if (pp.cost_price === "" || rowCost === null) return true;
+      return Math.abs(Number(pp.cost_price) - rowCost) < 0.01;
+    };
+
+    // 2) For brand-new packages (!pkg.variantId) or matching Wholesale WP packages,
+    //    link newly added Section 1 rows of the same capacity (matching cost first).
+    const canAdoptNewPrePacked = !pkg.variantId || tier === "wholesaler";
+    if (canAdoptNewPrePacked) {
+      const exactCostIdx = activePrePacked.findIndex(
+        (pp, i) =>
+          !usedPrePackedIndices.has(i) &&
+          !pp.variantId &&
+          isCapacityMatch(pp.capacity, pkg.capacity) &&
+          matchesCost(pp)
+      );
+      if (exactCostIdx !== -1) {
+        usedPrePackedIndices.add(exactCostIdx);
+        return {
+          openingStock: Math.max(0, Number(activePrePacked[exactCostIdx].quantity) || 0),
+          claimedPackagingType: activePrePacked[exactCostIdx].packagingType,
+        };
+      }
+
+      if (!pkg.variantId) {
+        const capIdx = activePrePacked.findIndex(
+          (pp, i) =>
+            !usedPrePackedIndices.has(i) &&
+            !pp.variantId &&
+            isCapacityMatch(pp.capacity, pkg.capacity)
+        );
+        if (capIdx !== -1) {
+          usedPrePackedIndices.add(capIdx);
+          return {
+            openingStock: Math.max(0, Number(activePrePacked[capIdx].quantity) || 0),
+            claimedPackagingType: activePrePacked[capIdx].packagingType,
+          };
+        }
+      }
     }
-    // 3) Secondary fallback: capacity match against an existing row without explicit Section 2 link
-    const anyCapIdx = activePrePacked.findIndex(
-      (pp, i) => !usedPrePackedIndices.has(i) && isCapacityMatch(pp.capacity, pkg.capacity)
-    );
-    if (anyCapIdx !== -1) {
-      usedPrePackedIndices.add(anyCapIdx);
-      return Math.max(0, Number(activePrePacked[anyCapIdx].quantity) || 0);
+
+    // 3) Secondary fallback for brand-new Section 2 packages against an existing unlinked row
+    if (!pkg.variantId) {
+      const anyCapIdx = activePrePacked.findIndex(
+        (pp, i) => !usedPrePackedIndices.has(i) && isCapacityMatch(pp.capacity, pkg.capacity)
+      );
+      if (anyCapIdx !== -1) {
+        usedPrePackedIndices.add(anyCapIdx);
+        return {
+          openingStock: Math.max(0, Number(activePrePacked[anyCapIdx].quantity) || 0),
+          claimedPackagingType: activePrePacked[anyCapIdx].packagingType,
+        };
+      }
     }
-    return 0;
+
+    return { openingStock: 0 };
   };
 
   // 2. Wholesaler Packages
@@ -404,7 +462,11 @@ export function buildStandardProductPayload(input: {
     const cost = Number(pkg.cost_price) || 0;
     const sell = Number(pkg.selling_price) || 0;
     const sku = (pkg.sku.trim() || generateVariantSku(cleanBaseSku, "WS", pkg.capacity)).toUpperCase();
-    const openingStock = claimStockForRow(pkg);
+    usedSkus.add(sku);
+    const { openingStock, claimedPackagingType } = claimStockForRow(pkg, "wholesaler");
+    if (claimedPackagingType) {
+      prePackedMeta[sku] = claimedPackagingType;
+    }
 
     variants.push({
       ...(pkg.variantId ? { id: pkg.variantId } : {}),
@@ -429,7 +491,11 @@ export function buildStandardProductPayload(input: {
     const cost = Number(pkg.cost_price) || 0;
     const sell = Number(pkg.selling_price) || 0;
     const sku = (pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RET", pkg.capacity)).toUpperCase();
-    const openingStock = claimStockForRow(pkg);
+    usedSkus.add(sku);
+    const { openingStock, claimedPackagingType } = claimStockForRow(pkg, "retailer");
+    if (claimedPackagingType) {
+      prePackedMeta[sku] = claimedPackagingType;
+    }
 
     const keepsUniversal =
       Boolean(pkg.preserveUniversal) &&
@@ -463,7 +529,11 @@ export function buildStandardProductPayload(input: {
     const cost = Number(pkg.cost_price) || 0;
     const sell = Number(pkg.selling_price) || 0;
     const sku = (pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RSL", pkg.capacity)).toUpperCase();
-    const openingStock = claimStockForRow(pkg);
+    usedSkus.add(sku);
+    const { openingStock, claimedPackagingType } = claimStockForRow(pkg, "reseller");
+    if (claimedPackagingType) {
+      prePackedMeta[sku] = claimedPackagingType;
+    }
 
     variants.push({
       ...(pkg.variantId ? { id: pkg.variantId } : {}),
@@ -483,7 +553,7 @@ export function buildStandardProductPayload(input: {
     };
   }
 
-  // 5. Unmatched Pre-Packed Stock rows
+  // 5. Unmatched Pre-Packed Stock rows (dedicated Pouch / Bottle ready stock on hand)
   for (let i = 0; i < activePrePacked.length; i++) {
     if (usedPrePackedIndices.has(i)) continue;
     const pp = activePrePacked[i];
@@ -491,12 +561,27 @@ export function buildStandardProductPayload(input: {
     if (ppQty <= 0 && !pp.variantId) continue;
 
     const ppCost = Number(pp.cost_price) || 0;
-    const ppSku = (pp.sku?.trim() || `${cleanBaseSku}-STK-${cleanCapacitySlug(pp.capacity)}`).toUpperCase();
+    const pkgTag = pp.packagingType === "bottle" ? "BTL" : "PCH";
+    const pkgWord = pp.packagingType === "bottle" ? "Bottle" : "Pouch";
+
+    let ppSku = pp.variantId && pp.sku?.trim()
+      ? pp.sku.trim().toUpperCase()
+      : `${cleanBaseSku}-STK-${pkgTag}-${cleanCapacitySlug(pp.capacity)}`.toUpperCase();
+
+    if (!pp.variantId && usedSkus.has(ppSku)) {
+      let suffix = 2;
+      while (usedSkus.has(`${ppSku}-${suffix}`)) {
+        suffix += 1;
+      }
+      ppSku = `${ppSku}-${suffix}`;
+    }
+    usedSkus.add(ppSku);
+    prePackedMeta[ppSku] = pp.packagingType;
 
     variants.push({
       ...(pp.variantId ? { id: pp.variantId } : {}),
       pack_size: pp.capacity.trim(),
-      name: `${pp.capacity.trim()} (Pre-Packed Stock)`,
+      name: `${pp.capacity.trim()} (Pre-Packed ${pkgWord})`,
       sku: ppSku,
       cost_price: ppCost,
       selling_price: ppCost,
@@ -507,6 +592,7 @@ export function buildStandardProductPayload(input: {
 
   const tier_pricing = encodeTierPricing({
     tiers: tierPricingRecords,
+    ...(Object.keys(prePackedMeta).length > 0 ? { pre_packed_meta: prePackedMeta } : {}),
     bulk_liquid: input.hasBulkLiquid
       ? {
           quantity_liters: Number(input.bulkLiquidLiters) || 0,

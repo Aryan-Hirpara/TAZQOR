@@ -372,6 +372,16 @@ export default function ProductsPage() {
                               <div className="flex items-center gap-1.5 text-sm font-medium text-neutral-900">
                                 <Tag className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                                 <span className="truncate">{v.pack_size || v.name}</span>
+                                {v.packaging_type === "pouch" && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                                    📦 Pouch
+                                  </span>
+                                )}
+                                {v.packaging_type === "bottle" && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                    🧴 Bottle
+                                  </span>
+                                )}
                                 {v.name && v.pack_size && v.name !== v.pack_size && (
                                   <span className="text-[11px] text-neutral-500 font-light truncate">
                                     ({v.name})
@@ -494,6 +504,16 @@ export default function ProductsPage() {
                                 <div className="flex items-center gap-2">
                                   <Tag className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                                   <span>{v.pack_size || v.name}</span>
+                                  {v.packaging_type === "pouch" && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      📦 Pouch
+                                    </span>
+                                  )}
+                                  {v.packaging_type === "bottle" && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
+                                      🧴 Bottle
+                                    </span>
+                                  )}
                                   {v.name && v.pack_size && v.name !== v.pack_size && (
                                     <span className="text-[11px] text-neutral-500 font-light">
                                       ({v.name})

@@ -154,6 +154,9 @@ export async function PUT(
       name: string;
     }>;
     const existingIdSet = new Set(existingVariants.map((v) => v.id));
+    const existingSkuById = new Map(
+      existingVariants.map((v) => [v.id, String(v.sku || "").trim().toUpperCase()])
+    );
 
     // Validate submitted SKUs don't duplicate each other or another active product
     const normalizedSkus = new Set<string>();
@@ -311,14 +314,15 @@ export async function PUT(
       const targetStock = Math.max(0, Number(v.opening_stock) || 0);
 
       let targetVariantId = v.id && existingIdSet.has(v.id) ? v.id : undefined;
+      let effectiveSku = skuUpper;
 
       if (targetVariantId) {
+        effectiveSku = existingSkuById.get(targetVariantId) || skuUpper;
         const { error: varUpdErr } = await auth.db
           .from("product_variants")
           .update({
             pack_size: packSize,
             name: varName,
-            sku: skuUpper,
             cost_price: costPrice,
             selling_price: sellingPrice,
             tax_rate_id: taxRateId,
@@ -362,7 +366,7 @@ export async function PUT(
             db: auth.db,
             businessId,
             variantId: targetVariantId,
-            variantSku: skuUpper,
+            variantSku: effectiveSku,
             productName: name,
             packSize,
             unitCost: costPrice,
