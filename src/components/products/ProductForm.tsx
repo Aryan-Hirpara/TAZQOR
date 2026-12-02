@@ -31,10 +31,12 @@ import {
 import {
   buildStandardProductPayload,
   type CategoryPackageRow,
+  cleanCapacitySlug,
   type ComboSlotSelection,
   type EntryMode,
-  generateVariantSku,
+  generatePhysicalVariantSku,
   hydrateProductFormState,
+  isCapacityMatch,
   type PrePackedStockRow,
 } from "@/lib/products/product-editor";
 import type { PrePackedPackagingType } from "@/lib/products/tier-pricing";
@@ -98,42 +100,42 @@ const TIER_UI_CONFIG: Record<
     code: "WS",
     label: "Wholesaler",
     badge: "With Pkg",
-    pouchEmptyText: 'No pouch packages added for Wholesaler yet.',
-    bottleEmptyText: 'No bottle packages added for Wholesaler yet.',
-    reminder: "Wholesalers buy With Packaging (WP). Add Pouch and/or Bottle package prices below.",
+    pouchEmptyText: 'No pouch packages priced for Wholesaler yet.',
+    bottleEmptyText: 'No bottle packages priced for Wholesaler yet.',
+    reminder: "Wholesaler prices (With Packaging). Shares physical stock & SKU TQR-[PROD]-[SIZE]-[PCH|BTL].",
     capacityPlaceholder: "e.g. 1L or 5L",
-    pouchSkuPlaceholder: "e.g. TQR-LL-1L-WS-PCH",
-    bottleSkuPlaceholder: "e.g. TQR-DW-250ML-WS-BTL",
-    costPlaceholder: "240.00",
-    sellPlaceholder: "275.00",
+    pouchSkuPlaceholder: "e.g. TQR-LL-1L-PCH",
+    bottleSkuPlaceholder: "e.g. TQR-DW-250ML-BTL",
+    costPlaceholder: "50.30",
+    sellPlaceholder: "58.00",
     Icon: Building2,
   },
   retailer: {
     code: "RET",
     label: "Retailer",
     badge: "No Pkg",
-    pouchEmptyText: 'No pouch packages added for Retailer yet.',
-    bottleEmptyText: 'No bottle packages added for Retailer yet.',
-    reminder: "Retailers buy Without Packaging (WOP). Add Pouch and/or Bottle package prices below.",
+    pouchEmptyText: 'No pouch packages priced for Retailer yet.',
+    bottleEmptyText: 'No bottle packages priced for Retailer yet.',
+    reminder: "Retailer prices (Without Packaging). Shares physical stock & SKU TQR-[PROD]-[SIZE]-[PCH|BTL].",
     capacityPlaceholder: "e.g. 1L or 250ml",
-    pouchSkuPlaceholder: "e.g. TQR-LL-1L-RET-PCH",
-    bottleSkuPlaceholder: "e.g. TQR-WP-1L-RET-BTL",
-    costPlaceholder: "234.00",
-    sellPlaceholder: "310.00",
+    pouchSkuPlaceholder: "e.g. TQR-LL-1L-PCH",
+    bottleSkuPlaceholder: "e.g. TQR-WP-1L-BTL",
+    costPlaceholder: "46.80",
+    sellPlaceholder: "62.00",
     Icon: Store,
   },
   reseller: {
     code: "RSL",
     label: "Reseller",
     badge: "No Pkg",
-    pouchEmptyText: 'No pouch packages added for Reseller yet.',
-    bottleEmptyText: 'No bottle packages added for Reseller yet.',
-    reminder: "Resellers buy Without Packaging (WOP). Add Pouch and/or Bottle package prices below.",
+    pouchEmptyText: 'No pouch packages priced for Reseller yet.',
+    bottleEmptyText: 'No bottle packages priced for Reseller yet.',
+    reminder: "Reseller prices (Without Packaging). Shares physical stock & SKU TQR-[PROD]-[SIZE]-[PCH|BTL].",
     capacityPlaceholder: "e.g. 5L or 25L",
-    pouchSkuPlaceholder: "e.g. TQR-LL-5L-RSL-PCH",
-    bottleSkuPlaceholder: "e.g. TQR-DW-1L-RSL-BTL",
+    pouchSkuPlaceholder: "e.g. TQR-LL-5L-PCH",
+    bottleSkuPlaceholder: "e.g. TQR-DW-1L-BTL",
     costPlaceholder: "234.00",
-    sellPlaceholder: "280.00",
+    sellPlaceholder: "287.00",
     Icon: Handshake,
   },
 };
@@ -370,24 +372,24 @@ export function ProductForm({ productId }: { productId?: string }) {
     setForm((prev) => (prev.sku === nextBase ? prev : { ...prev, sku: nextBase }));
   }, [form.name, entryMode, baseSkuManual]);
 
-  // Update auto-generated SKUs across categories when Base SKU changes
+  // Update auto-generated shared physical SKUs across categories when Base SKU changes
   useEffect(() => {
     if (entryMode !== "single" || !form.sku.trim()) return;
     const baseSku = form.sku.trim();
 
-    const syncTierSkus = (prev: CategoryPackageRow[], code: "WS" | "RET" | "RSL") =>
+    const syncTierSkus = (prev: CategoryPackageRow[]) =>
       prev.map((item) =>
-        !item.skuManual && item.capacity.trim()
+        !item.skuManual && !item.variantId && item.capacity.trim()
           ? {
               ...item,
-              sku: generateVariantSku(baseSku, code, item.capacity, item.packagingType),
+              sku: generatePhysicalVariantSku(baseSku, item.capacity, item.packagingType),
             }
           : item
       );
 
-    setWholesalerPackages((prev) => syncTierSkus(prev, "WS"));
-    setRetailerPackages((prev) => syncTierSkus(prev, "RET"));
-    setResellerPackages((prev) => syncTierSkus(prev, "RSL"));
+    setWholesalerPackages((prev) => syncTierSkus(prev));
+    setRetailerPackages((prev) => syncTierSkus(prev));
+    setResellerPackages((prev) => syncTierSkus(prev));
   }, [form.sku, entryMode]);
 
   const handleModeChange = (nextMode: EntryMode) => {
@@ -505,18 +507,114 @@ export function ProductForm({ productId }: { productId?: string }) {
 
   const updateTierRow = (tier: TierKey, idx: number, patch: Partial<CategoryPackageRow>) => {
     const [, setter] = tierStateMap[tier];
-    const code = TIER_UI_CONFIG[tier].code;
     setter((prev) => {
       const copy = [...prev];
       const item = { ...copy[idx], ...patch };
-      if ((patch.capacity !== undefined || patch.packagingType !== undefined) && !item.skuManual) {
+      if (
+        (patch.capacity !== undefined || patch.packagingType !== undefined) &&
+        !item.skuManual &&
+        !item.variantId
+      ) {
         item.sku = item.capacity.trim()
-          ? generateVariantSku(form.sku, code, item.capacity, item.packagingType)
+          ? generatePhysicalVariantSku(form.sku, item.capacity, item.packagingType)
           : "";
       }
       copy[idx] = item;
       return copy;
     });
+  };
+
+  const addSuggestedTierRow = (
+    tier: TierKey,
+    packagingType: PrePackedPackagingType,
+    suggestion: {
+      capacity: string;
+      sku: string;
+      variantId?: string;
+      cost_price: number | "";
+    }
+  ) => {
+    const [, setter] = tierStateMap[tier];
+    const code = TIER_UI_CONFIG[tier].code.toLowerCase();
+    setter((prev) => [
+      ...prev,
+      {
+        id: `${code}-${packagingType}-${Date.now()}-${prev.length}`,
+        variantId: suggestion.variantId,
+        packagingType,
+        capacity: suggestion.capacity,
+        sku:
+          suggestion.sku ||
+          generatePhysicalVariantSku(form.sku, suggestion.capacity, packagingType),
+        skuManual: Boolean(suggestion.variantId),
+        cost_price: suggestion.cost_price,
+        selling_price: "",
+      },
+    ]);
+  };
+
+  const getSuggestedPacksForTier = (
+    tier: TierKey,
+    packagingType: PrePackedPackagingType
+  ) => {
+    const [currentRows] = tierStateMap[tier];
+    const seen = new Map<
+      string,
+      { key: string; capacity: string; sku: string; variantId?: string; cost_price: number | "" }
+    >();
+
+    for (const pp of prePackedPackages) {
+      if (pp.packagingType !== packagingType || !pp.capacity.trim()) continue;
+      const slug = cleanCapacitySlug(pp.capacity);
+      if (!slug || seen.has(slug)) continue;
+      seen.set(slug, {
+        key: slug,
+        capacity: pp.capacity.trim(),
+        sku:
+          pp.sku?.trim() ||
+          generatePhysicalVariantSku(form.sku, pp.capacity, packagingType),
+        variantId: pp.variantId && !pp.sku?.includes("-STK-") ? pp.variantId : undefined,
+        cost_price: pp.cost_price,
+      });
+    }
+
+    for (const otherTier of ["wholesaler", "retailer", "reseller"] as const) {
+      if (otherTier === tier) continue;
+      const [otherRows] = tierStateMap[otherTier];
+      for (const row of otherRows) {
+        if (row.packagingType !== packagingType || !row.capacity.trim()) continue;
+        const slug = cleanCapacitySlug(row.capacity);
+        if (!slug) continue;
+        const existing = seen.get(slug);
+        if (!existing) {
+          seen.set(slug, {
+            key: slug,
+            capacity: row.capacity.trim(),
+            sku:
+              row.sku?.trim() ||
+              generatePhysicalVariantSku(form.sku, row.capacity, packagingType),
+            variantId: row.variantId,
+            cost_price: row.cost_price,
+          });
+        } else {
+          seen.set(slug, {
+            ...existing,
+            variantId: existing.variantId || row.variantId,
+            sku: row.variantId && row.sku ? row.sku : existing.sku,
+            cost_price: existing.cost_price !== "" ? existing.cost_price : row.cost_price,
+          });
+        }
+      }
+    }
+
+    return Array.from(seen.values()).filter(
+      (s) =>
+        !currentRows.some(
+          (r) =>
+            r.packagingType === packagingType &&
+            isCapacityMatch(r.capacity, s.capacity)
+        )
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1129,7 +1227,7 @@ export function ProductForm({ productId }: { productId?: string }) {
                       Pre-Packed Ready Stock on Hand (Already Sealed)
                     </h3>
                     <p className="text-[11px] text-neutral-500 font-light">
-                      Categorised into Pouch Packaging and Bottle Packaging. Leave a category empty if none are packed.
+                      Shared ready stock in Pouch or Bottle packaging — sold across all customer categories. Leave a category empty if none are packed.
                     </p>
                   </div>
 
@@ -1302,7 +1400,7 @@ export function ProductForm({ productId }: { productId?: string }) {
                         Section 2: Customer Categories Packaging &amp; Offerings
                       </h2>
                       <p className="text-xs text-neutral-500 font-light">
-                        Configure package sizes and full-pack prices for Wholesalers, Retailers, and Resellers
+                        Set Wholesaler, Retailer, and Reseller prices for each physical package (shares the same stock &amp; SKU)
                       </p>
                     </div>
                   </div>
@@ -1366,6 +1464,10 @@ export function ProductForm({ productId }: { productId?: string }) {
                       pkgType === "pouch"
                         ? activeTierCfg.pouchSkuPlaceholder
                         : activeTierCfg.bottleSkuPlaceholder;
+                    const quickSuggestions = getSuggestedPacksForTier(
+                      activeCategoryTab,
+                      pkgType
+                    );
 
                     return (
                       <div
@@ -1406,6 +1508,26 @@ export function ProductForm({ productId }: { productId?: string }) {
                             <span>{pkgUi.addLabel}</span>
                           </button>
                         </div>
+
+                        {quickSuggestions.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className="text-[10px] text-neutral-500">
+                              Quick-price existing {pkgUi.badgeLabel.toLowerCase()}:
+                            </span>
+                            {quickSuggestions.map((s) => (
+                              <button
+                                key={s.key}
+                                type="button"
+                                onClick={() =>
+                                  addSuggestedTierRow(activeCategoryTab, pkgType, s)
+                                }
+                                className="px-2.5 py-1 rounded-full text-[10px] font-medium bg-black/[0.05] hover:bg-black hover:text-white text-neutral-700 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                + {s.capacity}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                         {indexedRows.length === 0 ? (
                           <div className="p-4 rounded-[18px] border border-dashed border-black/10 text-center text-xs text-neutral-400 bg-white/40">
@@ -1450,8 +1572,8 @@ export function ProductForm({ productId }: { productId?: string }) {
                                         {pkg.variantId
                                           ? pkg.preserveUniversal
                                             ? "Universal • Locked"
-                                            : "Locked"
-                                          : "Auto"}
+                                            : "Shared • Locked"
+                                          : "Shared • Auto"}
                                       </span>
                                     </div>
                                     <input

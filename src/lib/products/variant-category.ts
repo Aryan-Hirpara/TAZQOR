@@ -10,7 +10,11 @@ export interface CategoryVariantLike {
   cost_price: number;
   selling_price: number;
   wholesale_price?: number;
+  wholesale_cost?: number;
+  retail_price?: number;
+  retail_cost?: number;
   reseller_price?: number;
+  reseller_cost?: number;
   current_stock: number;
   is_combo?: boolean;
   packaging_type?: PrePackedPackagingType | null;
@@ -169,21 +173,55 @@ export function parsePackLiters(
   return val;
 }
 
+export function hasConfiguredTierPricing(
+  v: Pick<CategoryVariantLike, "wholesale_price" | "retail_price" | "reseller_price">
+): boolean {
+  return (
+    v.wholesale_price !== undefined ||
+    v.retail_price !== undefined ||
+    v.reseller_price !== undefined
+  );
+}
+
+export function isVariantAvailableForCategory(
+  v: Pick<
+    CategoryVariantLike,
+    "sku" | "name" | "is_combo" | "wholesale_price" | "retail_price" | "reseller_price"
+  >,
+  customerCategory: CustomerCategory
+): boolean {
+  if (isInternalStockVariant(v)) return false;
+  if (v.is_combo) return true;
+
+  // Legacy customer-bound SKUs (-WS- / -RET- / -RSL-) match only their bound tier
+  const cat = getVariantCategory(v);
+  if (cat !== "universal") {
+    return cat === customerCategory;
+  }
+
+  // Unified physical variants check tier availability from tier_pricing;
+  // untagged legacy variants remain universal across all customer categories
+  if (!hasConfiguredTierPricing(v)) {
+    return true;
+  }
+
+  if (customerCategory === "wholesaler") return v.wholesale_price !== undefined;
+  if (customerCategory === "retailer") return v.retail_price !== undefined;
+  if (customerCategory === "reseller") return v.reseller_price !== undefined;
+  return false;
+}
+
 export function filterVariantsForCustomerCategory<T extends CategoryVariantLike>(
   variants: T[],
   customerCategory: CustomerCategory
 ): T[] {
-  return variants.filter((v) => {
-    if (isInternalStockVariant(v)) return false;
-    const cat = getVariantCategory(v);
-    return cat === customerCategory || cat === "universal";
-  });
+  return variants.filter((v) => isVariantAvailableForCategory(v, customerCategory));
 }
 
 export function getCategoryVariantSellingPrice(
   variant: Pick<
     CategoryVariantLike,
-    "sku" | "name" | "selling_price" | "wholesale_price" | "reseller_price"
+    "sku" | "name" | "selling_price" | "wholesale_price" | "retail_price" | "reseller_price"
   >,
   customerCategory: CustomerCategory
 ): number {
@@ -191,21 +229,39 @@ export function getCategoryVariantSellingPrice(
   if (cat === customerCategory) {
     return Number(variant.selling_price) || 0;
   }
-  if (
-    customerCategory === "wholesaler" &&
-    variant.wholesale_price !== undefined &&
-    variant.wholesale_price > 0
-  ) {
-    return Number(variant.wholesale_price);
+  if (customerCategory === "wholesaler" && variant.wholesale_price !== undefined) {
+    return Number(variant.wholesale_price) || 0;
   }
-  if (
-    customerCategory === "reseller" &&
-    variant.reseller_price !== undefined &&
-    variant.reseller_price > 0
-  ) {
-    return Number(variant.reseller_price);
+  if (customerCategory === "retailer" && variant.retail_price !== undefined) {
+    return Number(variant.retail_price) || 0;
+  }
+  if (customerCategory === "reseller" && variant.reseller_price !== undefined) {
+    return Number(variant.reseller_price) || 0;
   }
   return Number(variant.selling_price) || 0;
+}
+
+export function getCategoryVariantCostPrice(
+  variant: Pick<
+    CategoryVariantLike,
+    "sku" | "name" | "cost_price" | "wholesale_cost" | "retail_cost" | "reseller_cost"
+  >,
+  customerCategory: CustomerCategory
+): number {
+  const cat = getVariantCategory(variant);
+  if (cat === customerCategory) {
+    return Number(variant.cost_price) || 0;
+  }
+  if (customerCategory === "wholesaler" && variant.wholesale_cost !== undefined) {
+    return Number(variant.wholesale_cost) || 0;
+  }
+  if (customerCategory === "retailer" && variant.retail_cost !== undefined) {
+    return Number(variant.retail_cost) || 0;
+  }
+  if (customerCategory === "reseller" && variant.reseller_cost !== undefined) {
+    return Number(variant.reseller_cost) || 0;
+  }
+  return Number(variant.cost_price) || 0;
 }
 
 export interface EffectiveStockInfo {

@@ -6,6 +6,7 @@ import {
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   formatVariantPackDisplay,
+  getCategoryVariantCostPrice,
   getCategoryVariantSellingPrice,
   getVariantCategory,
   isInternalStockVariant,
@@ -250,5 +251,89 @@ describe("variant category filtering and pricing", () => {
       "wholesaler"
     );
     expect(switchedToWs?.id).toBe("dw-ws-pch");
+  });
+
+  it("filters and prices unified physical variants TQR-[PROD]-[SIZE]-[PCH|BTL] across customer categories", () => {
+    const ll1L: CategoryVariantLike = {
+      id: "ll-1l",
+      product_id: "prod-ll",
+      name: "1L (Pouch)",
+      pack_size: "1L",
+      sku: "TQR-LL-1L-PCH",
+      cost_price: 46.8,
+      selling_price: 62,
+      wholesale_price: 58,
+      wholesale_cost: 50.3,
+      retail_price: 62,
+      retail_cost: 46.8,
+      reseller_price: 62,
+      reseller_cost: 46.8,
+      current_stock: 6,
+      packaging_type: "pouch",
+    };
+    const ll10L: CategoryVariantLike = {
+      id: "ll-10l",
+      product_id: "prod-ll",
+      name: "10L (Pouch)",
+      pack_size: "10L",
+      sku: "TQR-LL-10L-PCH",
+      cost_price: 468,
+      selling_price: 538,
+      retail_price: 538,
+      retail_cost: 468,
+      current_stock: 0,
+      packaging_type: "pouch",
+    };
+    const ll25L: CategoryVariantLike = {
+      id: "ll-25l",
+      product_id: "prod-ll",
+      name: "25L (Pouch)",
+      pack_size: "25L",
+      sku: "TQR-LL-25L-PCH",
+      cost_price: 1170,
+      selling_price: 1300,
+      reseller_price: 1300,
+      reseller_cost: 1170,
+      current_stock: 0,
+      packaging_type: "pouch",
+    };
+    const dw250: CategoryVariantLike = {
+      id: "dw-250",
+      product_id: "prod-dw",
+      name: "250ml (Bottle)",
+      pack_size: "250ml",
+      sku: "TQR-DW-250ML-BTL",
+      cost_price: 26.78,
+      selling_price: 45,
+      retail_price: 45,
+      retail_cost: 26.78,
+      current_stock: 4,
+      packaging_type: "bottle",
+    };
+
+    const catalog = [ll1L, ll10L, ll25L, dw250];
+
+    expect(filterVariantsForCustomerCategory(catalog, "wholesaler").map((v) => v.sku)).toEqual([
+      "TQR-LL-1L-PCH",
+    ]);
+    expect(filterVariantsForCustomerCategory(catalog, "retailer").map((v) => v.sku)).toEqual([
+      "TQR-LL-1L-PCH",
+      "TQR-LL-10L-PCH",
+      "TQR-DW-250ML-BTL",
+    ]);
+    expect(filterVariantsForCustomerCategory(catalog, "reseller").map((v) => v.sku)).toEqual([
+      "TQR-LL-1L-PCH",
+      "TQR-LL-25L-PCH",
+    ]);
+
+    expect(getCategoryVariantSellingPrice(ll1L, "wholesaler")).toBe(58);
+    expect(getCategoryVariantCostPrice(ll1L, "wholesaler")).toBe(50.3);
+    expect(getCategoryVariantSellingPrice(ll1L, "retailer")).toBe(62);
+    expect(getCategoryVariantCostPrice(ll1L, "retailer")).toBe(46.8);
+
+    // Switching category keeps the SAME physical 1L Pouch variant ID
+    expect(findMatchingVariantForCategory(ll1L, catalog, "retailer")?.id).toBe("ll-1l");
+    // Switching a Retailer-only 10L pack to Wholesaler falls back to Wholesale-eligible 1L pack
+    expect(findMatchingVariantForCategory(ll10L, catalog, "wholesaler")?.id).toBe("ll-1l");
   });
 });

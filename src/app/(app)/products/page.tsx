@@ -58,6 +58,31 @@ function PackagingBadge({ type }: { type?: "pouch" | "bottle" | null }) {
   return null;
 }
 
+function getTierPriceBadges(v: ProductVariant): Array<{ key: string; label: string; price: number }> {
+  const badges: Array<{ key: string; label: string; price: number }> = [];
+  if (v.wholesale_price !== undefined) {
+    badges.push({ key: "ws", label: "WS", price: v.wholesale_price });
+  }
+  if (v.retail_price !== undefined) {
+    badges.push({ key: "ret", label: "RET", price: v.retail_price });
+  }
+  if (v.reseller_price !== undefined) {
+    badges.push({ key: "rsl", label: "RSL", price: v.reseller_price });
+  }
+  return badges;
+}
+
+function shouldShowVariantNote(v: ProductVariant): boolean {
+  const name = (v.name || "").trim();
+  const pack = (v.pack_size || "").trim();
+  if (!name || !pack || name.toLowerCase() === pack.toLowerCase()) return false;
+  const pkgWord = v.packaging_type === "bottle" ? "Bottle" : v.packaging_type === "pouch" ? "Pouch" : "";
+  if (pkgWord && name.toLowerCase() === `${pack} (${pkgWord})`.toLowerCase()) {
+    return false;
+  }
+  return true;
+}
+
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
@@ -310,15 +335,22 @@ export default function ProductsPage() {
                           0
                         );
                         return (
-                          <span
-                            className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
-                              totalStock <= 0
-                                ? "bg-rose-50 text-rose-700 border-rose-200/70"
-                                : "bg-emerald-50 text-emerald-700 border-emerald-200/70"
-                            }`}
-                          >
-                            Total Stock: {totalStock} Units
-                          </span>
+                          <>
+                            <span
+                              className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                                totalStock <= 0
+                                  ? "bg-rose-50 text-rose-700 border-rose-200/70"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200/70"
+                              }`}
+                            >
+                              Total Stock: {totalStock} Units
+                            </span>
+                            {(product.bulk_liquid_liters || 0) > 0 && (
+                              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-amber-50 text-amber-800 border-amber-200/70">
+                                Bulk Tank: {product.bulk_liquid_liters} L
+                              </span>
+                            )}
+                          </>
                         );
                       })()}
                     </div>
@@ -382,6 +414,7 @@ export default function ProductsPage() {
                         v.selling_price > 0
                           ? Math.round((marginAmount / v.selling_price) * 100)
                           : 0;
+                      const tierBadges = getTierPriceBadges(v);
 
                       return (
                         <div
@@ -394,7 +427,7 @@ export default function ProductsPage() {
                                 <Tag className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                                 <span className="truncate">{v.pack_size || v.name}</span>
                                 <PackagingBadge type={v.packaging_type} />
-                                {v.name && v.pack_size && v.name !== v.pack_size && (
+                                {shouldShowVariantNote(v) && (
                                   <span className="text-[11px] text-neutral-500 font-light truncate">
                                     ({v.name})
                                   </span>
@@ -442,6 +475,20 @@ export default function ProductsPage() {
                               </span>
                             </div>
                           </div>
+
+                          {tierBadges.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {tierBadges.map((t) => (
+                                <span
+                                  key={t.key}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/[0.05] text-neutral-700"
+                                >
+                                  <span className="text-neutral-500">{t.label}</span>
+                                  <span>{formatINR(t.price)}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
 
                           <div className="flex items-center justify-end gap-2 pt-1 border-t border-black/5">
                             <button
@@ -509,6 +556,7 @@ export default function ProductsPage() {
                             v.selling_price > 0
                               ? Math.round((marginAmount / v.selling_price) * 100)
                               : 0;
+                          const tierBadges = getTierPriceBadges(v);
 
                           return (
                             <tr key={v.id} className="hover:bg-white/40 transition-colors">
@@ -517,7 +565,7 @@ export default function ProductsPage() {
                                   <Tag className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                                   <span>{v.pack_size || v.name}</span>
                                   <PackagingBadge type={v.packaging_type} />
-                                  {v.name && v.pack_size && v.name !== v.pack_size && (
+                                  {shouldShowVariantNote(v) && (
                                     <span className="text-[11px] text-neutral-500 font-light">
                                       ({v.name})
                                     </span>
@@ -528,10 +576,28 @@ export default function ProductsPage() {
                                 {v.sku}
                               </td>
                               <td className="py-3 px-4 text-right text-neutral-600 font-light">
-                                {formatINR(v.cost_price)}
+                                <div>{formatINR(v.cost_price)}</div>
+                                {v.wholesale_cost !== undefined &&
+                                  Math.abs(v.wholesale_cost - v.cost_price) >= 0.01 && (
+                                    <div className="text-[10px] text-neutral-400">
+                                      WS {formatINR(v.wholesale_cost)}
+                                    </div>
+                                  )}
                               </td>
                               <td className="py-3 px-4 text-right font-medium text-neutral-900">
-                                {formatINR(v.selling_price)}
+                                <div>{formatINR(v.selling_price)}</div>
+                                {tierBadges.length > 0 && (
+                                  <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1">
+                                    {tierBadges.map((t) => (
+                                      <span
+                                        key={t.key}
+                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-medium bg-black/[0.05] text-neutral-600 whitespace-nowrap"
+                                      >
+                                        {t.label} {formatINR(t.price)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3 px-4 text-right">
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-normal bg-white/70 text-neutral-800 border border-white/80">

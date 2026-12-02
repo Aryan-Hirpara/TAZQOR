@@ -10,6 +10,7 @@ import {
   formatBatchNumber,
   formatOrderNumber,
   formatYearMonthCode,
+  generatePhysicalVariantSku,
 } from "@/lib/identifiers/codes";
 
 describe("TAZQOR Standardized Identifiers", () => {
@@ -104,6 +105,29 @@ describe("TAZQOR Standardized Identifiers", () => {
           packSize: "1L",
         })
       ).toBe("WP-1L-RET-BTL");
+    });
+
+    it("builds unified physical TQR-[PROD]-[SIZE]-[PCH|BTL] SKUs shared across customer tiers", () => {
+      expect(generatePhysicalVariantSku("TQR-LL", "1L", "pouch")).toBe("TQR-LL-1L-PCH");
+      expect(generatePhysicalVariantSku("TQR-LL", "5L", "pouch")).toBe("TQR-LL-5L-PCH");
+      expect(generatePhysicalVariantSku("TQR-WP", "1L", "bottle")).toBe("TQR-WP-1L-BTL");
+      expect(generatePhysicalVariantSku("TQR-DW", "250ml", "bottle")).toBe("TQR-DW-250ML-BTL");
+
+      expect(
+        buildVariantSku({
+          productName: "Laundry Liquid",
+          packSize: "1L",
+          packagingType: "pouch",
+        })
+      ).toBe("TQR-LL-1L-PCH");
+
+      expect(
+        extractBatchPrefix({
+          variantSku: "TQR-LL-1L-PCH",
+          productName: "Laundry Liquid",
+          packSize: "1L",
+        })
+      ).toBe("LL-1L-PCH");
     });
   });
 

@@ -1,15 +1,15 @@
 /**
  * Standardized human-readable identifier & code formatters for TAZQOR:
  *
- * 1. Product Variant SKU (permanent once created):
- *    - Standardized 4-part Section 2 SKU: TQR-[PROD]-[SIZE]-[CUST]-[PKG]
- *      (e.g. TQR-WP-1L-RET-BTL, TQR-LL-1L-WS-PCH)
- *    - Legacy universal fallback (without customer/packaging):
+ * 1. Physical Product Variant SKU (one row per physical Product + Size + Container):
+ *    - Standardized 3-part format: TQR-[PROD]-[SIZE]-[PCH|BTL]
+ *      (e.g. TQR-WP-1L-BTL, TQR-LL-1L-PCH, TQR-DW-250ML-BTL)
+ *    - Legacy fallback (without packaging):
  *      TQR-[PROD]-[SIZE] or TQR-[PROD]-[SCENT]-[SIZE]
  *
  * 2. Stock Batch Number (resets monthly per variant):
+ *    - STK-[PROD]-[SIZE]-[PCH|BTL]-[YYMM]-[XX]
  *    - STK-[PROD]-[SIZE]-[YYMM]-[XX]
- *    - STK-[PROD]-[SIZE]-[CUST]-[PKG]-[YYMM]-[XX]
  *
  * 3. Customer Order Number (resets monthly):
  *    - ORD-[YYMM]-[XXXX]
@@ -276,9 +276,27 @@ export function buildBaseProductSku(
 }
 
 /**
+ * Generates the canonical shared physical variant SKU (`TQR-[PROD]-[SIZE]-[PCH|BTL]`)
+ * from a base product SKU, capacity/size string, and physical packaging type.
+ * Customer tiers share this single physical variant and do not mint separate SKUs.
+ */
+export function generatePhysicalVariantSku(
+  baseSku: string,
+  capacity: string,
+  packagingType: "pouch" | "bottle" = "bottle"
+): string {
+  const cleanBase = baseSku.trim().toUpperCase() || "TQR-PROD";
+  const slug = deriveCapacitySlug(capacity);
+  const pkgCode = packagingType === "pouch" ? "PCH" : "BTL";
+  return `${cleanBase}-${slug}-${pkgCode}`;
+}
+
+/**
  * Builds a Variant SKU:
- * - Structured 4-part SKU when customerCategory & packagingType are supplied:
- *   `TQR-[PROD](-[SCENT])-[SIZE]-[CUST]-[PKG]` (e.g. `TQR-WP-1L-RET-BTL`, `TQR-LL-1L-WS-PCH`)
+ * - Physical 3-part canonical SKU when packagingType is supplied (shared across customer tiers):
+ *   `TQR-[PROD](-[SCENT])-[SIZE]-[PCH|BTL]` (e.g. `TQR-WP-1L-BTL`, `TQR-LL-1L-PCH`)
+ * - Structured 4-part SKU when an explicit legacy customerCategory is also supplied:
+ *   `TQR-[PROD](-[SCENT])-[SIZE]-[CUST]-[PKG]` (e.g. `TQR-WP-1L-RET-BTL`)
  * - Legacy 2-part fallback (`TQR-[PROD]-[SIZE]` or `TQR-[PROD]-[SCENT]-[SIZE]`)
  */
 export function buildVariantSku(input: {

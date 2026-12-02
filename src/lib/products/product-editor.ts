@@ -1,9 +1,15 @@
-import { buildBaseProductSku, deriveCapacitySlug } from "@/lib/identifiers/codes";
+import {
+  buildBaseProductSku,
+  deriveCapacitySlug,
+  generatePhysicalVariantSku,
+} from "@/lib/identifiers/codes";
 import { ComboRecipeItem, parseComboRecipe } from "@/lib/products/combo-pack";
 import {
   encodeTierPricing,
   parseTierPricing,
+  resolveTierPriceItem,
   type PrePackedPackagingType,
+  type TierPriceItem,
 } from "@/lib/products/tier-pricing";
 import {
   getVariantCategory,
@@ -106,6 +112,8 @@ export interface ProductVariantSaveInput {
 export function cleanCapacitySlug(capacity: string): string {
   return deriveCapacitySlug(capacity);
 }
+
+export { generatePhysicalVariantSku };
 
 export function generateVariantSku(
   baseSku: string,
@@ -221,7 +229,16 @@ export function hydrateProductFormState(
     const sell = Number(v.selling_price) || 0;
     const stock = Number(v.current_stock) || 0;
     const isInternalStk = isInternalStockVariant(v);
-    const resolvedPkg = resolveVariantPackagingType(v, tierPricing?.pre_packed_meta);
+    const tierEntry = isInternalStk ? undefined : resolveTierPriceItem(tierPricing, v);
+    const resolvedPkg = resolveVariantPackagingType(
+      {
+        ...v,
+        packaging_type:
+          tierPricing?.pre_packed_meta?.[(v.sku || "").trim().toUpperCase()] ??
+          tierEntry?.packaging_type,
+      },
+      tierPricing?.pre_packed_meta
+    );
     const hintLower = `${source.name || ""} ${source.category_name || ""}`.toLowerCase();
     const defaultPackagingType: PrePackedPackagingType =
       resolvedPkg ?? (hintLower.includes("laundry") ? "pouch" : "bottle");
@@ -249,11 +266,14 @@ export function hydrateProductFormState(
         capacity,
         sku: v.sku || "",
         skuManual: true,
-        cost_price: cost,
-        selling_price: sell,
+        cost_price: tierEntry?.wholesale_cost ?? cost,
+        selling_price: tierEntry?.wholesale_price ?? sell,
         tax_rate: v.tax_rate,
       });
-    } else if (cat === "reseller") {
+      continue;
+    }
+
+    if (cat === "reseller") {
       resellerPackages.push({
         id: `rsl-existing-${v.id}`,
         variantId: v.id,
@@ -261,11 +281,14 @@ export function hydrateProductFormState(
         capacity,
         sku: v.sku || "",
         skuManual: true,
-        cost_price: cost,
-        selling_price: sell,
+        cost_price: tierEntry?.reseller_cost ?? cost,
+        selling_price: tierEntry?.reseller_price ?? sell,
         tax_rate: v.tax_rate,
       });
-    } else if (cat === "retailer") {
+      continue;
+    }
+
+    if (cat === "retailer") {
       retailerPackages.push({
         id: `ret-existing-${v.id}`,
         variantId: v.id,
@@ -273,13 +296,21 @@ export function hydrateProductFormState(
         capacity,
         sku: v.sku || "",
         skuManual: true,
-        cost_price: cost,
-        selling_price: sell,
+        cost_price: tierEntry?.retail_cost ?? cost,
+        selling_price: tierEntry?.retail_price ?? sell,
         tax_rate: v.tax_rate,
       });
-    } else {
-      // Legacy universal SKU (e.g. TQR-DW-250M): show under Retailer Packages while preserving
-      // universal compatibility unless the user converts SKU to -RET-
+      continue;
+    }
+
+    // Unified physical variant (TQR-[PROD]-[SIZE]-[PCH|BTL]) or legacy universal SKU:
+    // hydrate into every tier enabled in tier_pricing, pointing to the same physical variant & SKU.
+    const hasWs = tierEntry?.wholesale_price !== undefined;
+    const hasRet = tierEntry?.retail_price !== undefined;
+    const hasRsl = tierEntry?.reseller_price !== undefined;
+
+    if (!hasWs && !hasRet && !hasRsl) {
+      // Legacy universal SKU (e.g. TQR-DW-250M): preserve universal compatibility
       retailerPackages.push({
         id: `ret-existing-${v.id}`,
         variantId: v.id,
@@ -291,6 +322,47 @@ export function hydrateProductFormState(
         skuManual: true,
         cost_price: cost,
         selling_price: sell,
+        tax_rate: v.tax_rate,
+      });
+      continue;
+    }
+
+    if (hasWs) {
+      wholesalerPackages.push({
+        id: `ws-existing-${v.id}`,
+        variantId: v.id,
+        packagingType: defaultPackagingType,
+        capacity,
+        sku: v.sku || "",
+        skuManual: true,
+        cost_price: tierEntry?.wholesale_cost ?? cost,
+        selling_price: tierEntry?.wholesale_price ?? sell,
+        tax_rate: v.tax_rate,
+      });
+    }
+    if (hasRet) {
+      retailerPackages.push({
+        id: `ret-existing-${v.id}`,
+        variantId: v.id,
+        packagingType: defaultPackagingType,
+        capacity,
+        sku: v.sku || "",
+        skuManual: true,
+        cost_price: tierEntry?.retail_cost ?? cost,
+        selling_price: tierEntry?.retail_price ?? sell,
+        tax_rate: v.tax_rate,
+      });
+    }
+    if (hasRsl) {
+      resellerPackages.push({
+        id: `rsl-existing-${v.id}`,
+        variantId: v.id,
+        packagingType: defaultPackagingType,
+        capacity,
+        sku: v.sku || "",
+        skuManual: true,
+        cost_price: tierEntry?.reseller_cost ?? cost,
+        selling_price: tierEntry?.reseller_price ?? sell,
         tax_rate: v.tax_rate,
       });
     }
@@ -346,10 +418,7 @@ export function buildStandardProductPayload(input: {
   const activeReseller = input.resellerPackages.filter((p) => p.capacity.trim().length > 0);
 
   const variants: ProductVariantSaveInput[] = [];
-  const tierPricingRecords: Record<
-    string,
-    { wholesale_price?: number; reseller_price?: number; retail_price?: number }
-  > = {};
+  const tierPricingRecords: Record<string, TierPriceItem> = {};
 
   // 1. Bulk Chemical Liquid variant
   if (input.hasBulkLiquid && (input.bulkLiquidLiters !== "" || input.bulkLiquidCostPerLiter !== "")) {
@@ -379,196 +448,202 @@ export function buildStandardProductPayload(input: {
   const usedSkus = new Set<string>(variants.map((v) => v.sku.toUpperCase()));
   const prePackedMeta: Record<string, PrePackedPackagingType> = {};
 
-  const claimStockForRow = (
-    pkg: CategoryPackageRow,
-    tier: "wholesaler" | "retailer" | "reseller"
-  ): { openingStock: number; claimedPackagingType?: PrePackedPackagingType } => {
-    // 1) Exact variantId link takes precedence (for pre-loaded stock rows)
-    if (pkg.variantId) {
+  type CustomerTierKey = "wholesaler" | "retailer" | "reseller";
+  interface PhysicalVariantGroup {
+    capacity: string;
+    packagingType: PrePackedPackagingType;
+    variantId?: string;
+    sku?: string;
+    skuManual?: boolean;
+    preserveUniversal?: boolean;
+    tax_rate?: number;
+    tiers: Partial<Record<CustomerTierKey, CategoryPackageRow>>;
+  }
+
+  const physicalGroups = new Map<string, PhysicalVariantGroup>();
+  const orderedGroupKeys: string[] = [];
+
+  const registerTierRow = (pkg: CategoryPackageRow, tier: CustomerTierKey) => {
+    const pkgType: PrePackedPackagingType =
+      pkg.packagingType || (tier === "retailer" ? "bottle" : "pouch");
+    const capTrimmed = pkg.capacity.trim();
+    const slug = cleanCapacitySlug(capTrimmed);
+    if (!slug) return;
+
+    const physKey = `${slug}|${pkgType}`;
+    let group = physicalGroups.get(physKey);
+    if (!group) {
+      group = {
+        capacity: capTrimmed,
+        packagingType: pkgType,
+        tiers: {},
+      };
+      physicalGroups.set(physKey, group);
+      orderedGroupKeys.push(physKey);
+    }
+
+    if (!group.variantId && pkg.variantId) {
+      group.variantId = pkg.variantId;
+    }
+    if (!group.sku && pkg.sku?.trim()) {
+      const normalized = pkg.sku.trim().toUpperCase();
+      // For brand-new rows, do not lock legacy customer-bound SKUs across unified groups
+      if (pkg.variantId || pkg.skuManual) {
+        group.sku = normalized;
+        group.skuManual = pkg.skuManual;
+      }
+    }
+    if (pkg.preserveUniversal) {
+      group.preserveUniversal = true;
+    }
+    if (group.tax_rate === undefined && pkg.tax_rate !== undefined) {
+      group.tax_rate = pkg.tax_rate;
+    }
+    group.tiers[tier] = pkg;
+  };
+
+  for (const pkg of activeWholesale) registerTierRow(pkg, "wholesaler");
+  for (const pkg of activeRetail) registerTierRow(pkg, "retailer");
+  for (const pkg of activeReseller) registerTierRow(pkg, "reseller");
+
+  const claimStockForPhysicalGroup = (
+    group: PhysicalVariantGroup
+  ): { openingStock: number; claimedCost?: number; claimedVariantId?: string } => {
+    const allTierVariantIds = Object.values(group.tiers)
+      .map((t) => t?.variantId)
+      .filter((id): id is string => Boolean(id));
+
+    // 1) Exact variantId link takes precedence
+    for (const vid of allTierVariantIds) {
       const exactIdx = activePrePacked.findIndex(
-        (pp, i) => !usedPrePackedIndices.has(i) && pp.variantId === pkg.variantId
+        (pp, i) => !usedPrePackedIndices.has(i) && pp.variantId === vid
       );
       if (exactIdx !== -1) {
         usedPrePackedIndices.add(exactIdx);
+        const pp = activePrePacked[exactIdx];
         return {
-          openingStock: Math.max(0, Number(activePrePacked[exactIdx].quantity) || 0),
-          claimedPackagingType: activePrePacked[exactIdx].packagingType,
+          openingStock: Math.max(0, Number(pp.quantity) || 0),
+          claimedCost: pp.cost_price !== "" ? Number(pp.cost_price) || 0 : undefined,
+          claimedVariantId: pp.variantId,
         };
       }
     }
 
-    const rowCost = pkg.cost_price === "" ? null : Number(pkg.cost_price);
-    const matchesCost = (pp: PrePackedStockRow) => {
-      if (pp.cost_price === "" || rowCost === null) return true;
-      return Math.abs(Number(pp.cost_price) - rowCost) < 0.01;
-    };
-
-    const rowPkgType: PrePackedPackagingType = pkg.packagingType || "bottle";
-    const matchesPackaging = (pp: PrePackedStockRow) => pp.packagingType === rowPkgType;
-
-    // 2) For brand-new packages (!pkg.variantId) or matching Wholesale WP packages,
-    //    link newly added Section 1 rows of the same capacity AND packaging (matching cost first).
-    const canAdoptNewPrePacked = !pkg.variantId || tier === "wholesaler";
-    if (canAdoptNewPrePacked) {
-      const exactCostIdx = activePrePacked.findIndex(
-        (pp, i) =>
-          !usedPrePackedIndices.has(i) &&
-          !pp.variantId &&
-          isCapacityMatch(pp.capacity, pkg.capacity) &&
-          matchesPackaging(pp) &&
-          matchesCost(pp)
-      );
-      if (exactCostIdx !== -1) {
-        usedPrePackedIndices.add(exactCostIdx);
-        return {
-          openingStock: Math.max(0, Number(activePrePacked[exactCostIdx].quantity) || 0),
-          claimedPackagingType: activePrePacked[exactCostIdx].packagingType,
-        };
-      }
-
-      if (!pkg.variantId) {
-        const capIdx = activePrePacked.findIndex(
-          (pp, i) =>
-            !usedPrePackedIndices.has(i) &&
-            !pp.variantId &&
-            isCapacityMatch(pp.capacity, pkg.capacity) &&
-            matchesPackaging(pp)
-        );
-        if (capIdx !== -1) {
-          usedPrePackedIndices.add(capIdx);
-          return {
-            openingStock: Math.max(0, Number(activePrePacked[capIdx].quantity) || 0),
-            claimedPackagingType: activePrePacked[capIdx].packagingType,
-          };
-        }
-      }
+    // 2) Match any unclaimed Section 1 Pre-Packed row of same capacity & packagingType
+    // Prefer unlinked (!pp.variantId) rows first, then any matching capacity + packaging row
+    const matchUnlinkedIdx = activePrePacked.findIndex(
+      (pp, i) =>
+        !usedPrePackedIndices.has(i) &&
+        !pp.variantId &&
+        isCapacityMatch(pp.capacity, group.capacity) &&
+        pp.packagingType === group.packagingType
+    );
+    if (matchUnlinkedIdx !== -1) {
+      usedPrePackedIndices.add(matchUnlinkedIdx);
+      const pp = activePrePacked[matchUnlinkedIdx];
+      return {
+        openingStock: Math.max(0, Number(pp.quantity) || 0),
+        claimedCost: pp.cost_price !== "" ? Number(pp.cost_price) || 0 : undefined,
+        claimedVariantId: pp.variantId,
+      };
     }
 
-    // 3) Secondary fallback for brand-new Section 2 packages against an existing unlinked row
-    if (!pkg.variantId) {
-      const anyCapIdx = activePrePacked.findIndex(
-        (pp, i) =>
-          !usedPrePackedIndices.has(i) &&
-          isCapacityMatch(pp.capacity, pkg.capacity) &&
-          matchesPackaging(pp)
-      );
-      if (anyCapIdx !== -1) {
-        usedPrePackedIndices.add(anyCapIdx);
-        return {
-          openingStock: Math.max(0, Number(activePrePacked[anyCapIdx].quantity) || 0),
-          claimedPackagingType: activePrePacked[anyCapIdx].packagingType,
-        };
-      }
+    const anyMatchIdx = activePrePacked.findIndex(
+      (pp, i) =>
+        !usedPrePackedIndices.has(i) &&
+        isCapacityMatch(pp.capacity, group.capacity) &&
+        pp.packagingType === group.packagingType
+    );
+    if (anyMatchIdx !== -1) {
+      usedPrePackedIndices.add(anyMatchIdx);
+      const pp = activePrePacked[anyMatchIdx];
+      return {
+        openingStock: Math.max(0, Number(pp.quantity) || 0),
+        claimedCost: pp.cost_price !== "" ? Number(pp.cost_price) || 0 : undefined,
+        claimedVariantId: pp.variantId,
+      };
     }
 
     return { openingStock: 0 };
   };
 
-  // 2. Wholesaler Packages
-  for (const pkg of activeWholesale) {
-    const cost = Number(pkg.cost_price) || 0;
-    const sell = Number(pkg.selling_price) || 0;
-    const pkgType: PrePackedPackagingType = pkg.packagingType || "pouch";
+  // 2. Unified Physical Product Variants (1 SKU per Capacity + Pouch/Bottle)
+  for (const key of orderedGroupKeys) {
+    const group = physicalGroups.get(key)!;
+    const pkgType = group.packagingType;
     const pkgWord = pkgType === "bottle" ? "Bottle" : "Pouch";
-    const sku = (
-      pkg.sku.trim() || generateVariantSku(cleanBaseSku, "WS", pkg.capacity, pkgType)
+
+    const wsRow = group.tiers.wholesaler;
+    const retRow = group.tiers.retailer;
+    const rslRow = group.tiers.reseller;
+
+    const { openingStock, claimedCost } = claimStockForPhysicalGroup(group);
+
+    let sku = (
+      group.variantId && group.sku
+        ? group.sku
+        : group.skuManual && group.sku
+          ? group.sku
+          : generatePhysicalVariantSku(cleanBaseSku, group.capacity, pkgType)
     ).toUpperCase();
+
+    if (!group.variantId && usedSkus.has(sku)) {
+      let suffix = 2;
+      while (usedSkus.has(`${sku}-${suffix}`)) suffix += 1;
+      sku = `${sku}-${suffix}`;
+    }
     usedSkus.add(sku);
-    const { openingStock } = claimStockForRow(pkg, "wholesaler");
     prePackedMeta[sku] = pkgType;
 
-    variants.push({
-      ...(pkg.variantId ? { id: pkg.variantId } : {}),
-      pack_size: pkg.capacity.trim(),
-      name: `${pkg.capacity.trim()} (Wholesale WP • ${pkgWord})`,
-      sku,
-      cost_price: cost,
-      selling_price: sell,
-      tax_rate: Number(pkg.tax_rate) || 18,
-      opening_stock: openingStock,
-    });
+    const wsCost = wsRow ? Number(wsRow.cost_price) || 0 : undefined;
+    const wsSell = wsRow ? Number(wsRow.selling_price) || 0 : undefined;
+    const retCost = retRow ? Number(retRow.cost_price) || 0 : undefined;
+    const retSell = retRow ? Number(retRow.selling_price) || 0 : undefined;
+    const rslCost = rslRow ? Number(rslRow.cost_price) || 0 : undefined;
+    const rslSell = rslRow ? Number(rslRow.selling_price) || 0 : undefined;
 
-    tierPricingRecords[sku] = { wholesale_price: sell };
-    tierPricingRecords[pkg.capacity.trim()] = {
-      ...(tierPricingRecords[pkg.capacity.trim()] || {}),
-      wholesale_price: sell,
-    };
-  }
+    const baseCost =
+      claimedCost !== undefined
+        ? claimedCost
+        : retCost ?? rslCost ?? wsCost ?? 0;
+    const baseSelling = retSell ?? rslSell ?? wsSell ?? 0;
 
-  // 3. Retailer Packages
-  for (const pkg of activeRetail) {
-    const cost = Number(pkg.cost_price) || 0;
-    const sell = Number(pkg.selling_price) || 0;
-    const pkgType: PrePackedPackagingType = pkg.packagingType || "bottle";
-    const pkgWord = pkgType === "bottle" ? "Bottle" : "Pouch";
-    const sku = (
-      pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RET", pkg.capacity, pkgType)
-    ).toUpperCase();
-    usedSkus.add(sku);
-    const { openingStock } = claimStockForRow(pkg, "retailer");
-    prePackedMeta[sku] = pkgType;
-
+    const tierCount = [wsRow, retRow, rslRow].filter(Boolean).length;
     const keepsUniversal =
-      Boolean(pkg.preserveUniversal) &&
-      !/(?:^|-)RET(?:$|-)/.test(sku) &&
-      !/(?:^|-)WS(?:$|-)/.test(sku) &&
-      !/(?:^|-)RSL(?:$|-)/.test(sku);
+      tierCount === 1 &&
+      Boolean(group.preserveUniversal) &&
+      !/(?:^|-)(?:WS|RET|RSL|PCH|BTL)(?:$|-)/.test(sku);
 
     variants.push({
-      ...(pkg.variantId ? { id: pkg.variantId } : {}),
-      pack_size: pkg.capacity.trim(),
-      name: keepsUniversal
-        ? pkg.capacity.trim()
-        : `${pkg.capacity.trim()} (Retail WOP • ${pkgWord})`,
+      ...(group.variantId ? { id: group.variantId } : {}),
+      pack_size: group.capacity,
+      name: keepsUniversal ? group.capacity : `${group.capacity} (${pkgWord})`,
       sku,
-      cost_price: cost,
-      selling_price: sell,
-      tax_rate: Number(pkg.tax_rate) || 18,
+      cost_price: baseCost,
+      selling_price: baseSelling,
+      tax_rate: Number(group.tax_rate) || 18,
       opening_stock: openingStock,
     });
 
-    tierPricingRecords[sku] = {
-      ...(tierPricingRecords[sku] || {}),
-      retail_price: sell,
+    const tierItem: TierPriceItem = {
+      packaging_type: pkgType,
+      ...(wsSell !== undefined ? { wholesale_price: wsSell } : {}),
+      ...(wsCost !== undefined ? { wholesale_cost: wsCost } : {}),
+      ...(retSell !== undefined ? { retail_price: retSell } : {}),
+      ...(retCost !== undefined ? { retail_cost: retCost } : {}),
+      ...(rslSell !== undefined ? { reseller_price: rslSell } : {}),
+      ...(rslCost !== undefined ? { reseller_cost: rslCost } : {}),
     };
-    tierPricingRecords[pkg.capacity.trim()] = {
-      ...(tierPricingRecords[pkg.capacity.trim()] || {}),
-      retail_price: sell,
-    };
+
+    if (!keepsUniversal) {
+      tierPricingRecords[sku] = tierItem;
+      if (!tierPricingRecords[group.capacity]) {
+        tierPricingRecords[group.capacity] = tierItem;
+      }
+    }
   }
 
-  // 4. Reseller Packages
-  for (const pkg of activeReseller) {
-    const cost = Number(pkg.cost_price) || 0;
-    const sell = Number(pkg.selling_price) || 0;
-    const pkgType: PrePackedPackagingType = pkg.packagingType || "pouch";
-    const pkgWord = pkgType === "bottle" ? "Bottle" : "Pouch";
-    const sku = (
-      pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RSL", pkg.capacity, pkgType)
-    ).toUpperCase();
-    usedSkus.add(sku);
-    const { openingStock } = claimStockForRow(pkg, "reseller");
-    prePackedMeta[sku] = pkgType;
-
-    variants.push({
-      ...(pkg.variantId ? { id: pkg.variantId } : {}),
-      pack_size: pkg.capacity.trim(),
-      name: `${pkg.capacity.trim()} (Reseller WOP • ${pkgWord})`,
-      sku,
-      cost_price: cost,
-      selling_price: sell,
-      tax_rate: Number(pkg.tax_rate) || 18,
-      opening_stock: openingStock,
-    });
-
-    tierPricingRecords[sku] = { reseller_price: sell };
-    tierPricingRecords[pkg.capacity.trim()] = {
-      ...(tierPricingRecords[pkg.capacity.trim()] || {}),
-      reseller_price: sell,
-    };
-  }
-
-  // 5. Unmatched Pre-Packed Stock rows (dedicated Pouch / Bottle ready stock on hand)
+  // 3. Unmatched Pre-Packed Stock rows (dedicated Pouch / Bottle ready stock on hand)
   for (let i = 0; i < activePrePacked.length; i++) {
     if (usedPrePackedIndices.has(i)) continue;
     const pp = activePrePacked[i];
@@ -579,9 +654,10 @@ export function buildStandardProductPayload(input: {
     const pkgTag = pp.packagingType === "bottle" ? "BTL" : "PCH";
     const pkgWord = pp.packagingType === "bottle" ? "Bottle" : "Pouch";
 
-    let ppSku = pp.variantId && pp.sku?.trim()
-      ? pp.sku.trim().toUpperCase()
-      : `${cleanBaseSku}-STK-${pkgTag}-${cleanCapacitySlug(pp.capacity)}`.toUpperCase();
+    let ppSku =
+      pp.variantId && pp.sku?.trim()
+        ? pp.sku.trim().toUpperCase()
+        : `${cleanBaseSku}-STK-${pkgTag}-${cleanCapacitySlug(pp.capacity)}`.toUpperCase();
 
     if (!pp.variantId && usedSkus.has(ppSku)) {
       let suffix = 2;

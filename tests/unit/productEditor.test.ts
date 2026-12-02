@@ -3,6 +3,7 @@ import { encodeComboRecipe } from "@/lib/products/combo-pack";
 import { encodeTierPricing, parseTierPricing } from "@/lib/products/tier-pricing";
 import {
   buildStandardProductPayload,
+  generatePhysicalVariantSku,
   generateVariantSku,
   hydrateProductFormState,
   type ProductEditorSourceProduct,
@@ -54,7 +55,7 @@ describe("product editor hydration and payload assembly", () => {
       id: "ws-new",
       packagingType: "bottle",
       capacity: "1 Liter",
-      sku: generateVariantSku(hydrated.sku, "WS", "1 Liter", "bottle"),
+      sku: generatePhysicalVariantSku(hydrated.sku, "1 Liter", "bottle"),
       cost_price: 45,
       selling_price: 60,
     });
@@ -80,8 +81,8 @@ describe("product editor hydration and payload assembly", () => {
     expect(legacyVar?.name).toBe("250ml"); // universal preserved!
     expect(legacyVar?.opening_stock).toBe(15);
 
-    const newWs = payload.variants.find((v) => v.sku === "TQR-DW-1L-WS-BTL");
-    expect(newWs?.name).toBe("1 Liter (Wholesale WP • Bottle)");
+    const newWs = payload.variants.find((v) => v.sku === "TQR-DW-1L-BTL");
+    expect(newWs?.name).toBe("1 Liter (Bottle)");
     expect(newWs?.selling_price).toBe(60);
   });
 
@@ -345,9 +346,9 @@ describe("product editor hydration and payload assembly", () => {
       resellerPackages: hydrated.resellerPackages,
     });
 
-    const ret1L = payload.variants.find((v) => v.sku === "TQR-LL-RET-1L");
+    const consolidated1LPouch = payload.variants.find((v) => v.pack_size === "1L" && v.id === "v-ws-1l");
     const newBottle = payload.variants.find((v) => v.sku === "TQR-LL-STK-BTL-1L");
-    expect(ret1L?.opening_stock).toBe(0);
+    expect(consolidated1LPouch?.opening_stock).toBe(6);
     expect(newBottle).toMatchObject({
       pack_size: "1L",
       name: "1L (Pre-Packed Bottle)",
@@ -356,10 +357,11 @@ describe("product editor hydration and payload assembly", () => {
     });
   });
 
-  it("supports Pouch and Bottle offerings in Section 2 for Wholesaler, Retailer, and Reseller with 4-part SKUs", () => {
+  it("unifies Section 2 Pouch and Bottle pricing into shared physical SKUs across Wholesaler, Retailer, and Reseller", () => {
+    expect(generatePhysicalVariantSku("TQR-WP", "1L", "bottle")).toBe("TQR-WP-1L-BTL");
+    expect(generatePhysicalVariantSku("TQR-LL", "1L", "pouch")).toBe("TQR-LL-1L-PCH");
+    expect(generatePhysicalVariantSku("TQR-DW", "250ml", "bottle")).toBe("TQR-DW-250ML-BTL");
     expect(generateVariantSku("TQR-WP", "RET", "1L", "bottle")).toBe("TQR-WP-1L-RET-BTL");
-    expect(generateVariantSku("TQR-LL", "WS", "1L", "pouch")).toBe("TQR-LL-1L-WS-PCH");
-    expect(generateVariantSku("TQR-DW", "RSL", "250ml", "bottle")).toBe("TQR-DW-250ML-RSL-BTL");
 
     const payload = buildStandardProductPayload({
       baseSku: "TQR-DW",
@@ -388,7 +390,7 @@ describe("product editor hydration and payload assembly", () => {
           packagingType: "pouch",
           capacity: "250ml",
           sku: "",
-          cost_price: 22,
+          cost_price: 24,
           selling_price: 34,
         },
         {
@@ -396,7 +398,7 @@ describe("product editor hydration and payload assembly", () => {
           packagingType: "bottle",
           capacity: "250ml",
           sku: "",
-          cost_price: 26.78,
+          cost_price: 29,
           selling_price: 40,
         },
       ],
@@ -438,33 +440,50 @@ describe("product editor hydration and payload assembly", () => {
       ],
     });
 
+    // Produces ONLY 2 physical inventory variants (one Pouch, one Bottle) — zero customer duplication!
     const skus = payload.variants.map((v) => v.sku);
-    expect(skus).toEqual([
-      "TQR-DW-250ML-WS-PCH",
-      "TQR-DW-250ML-WS-BTL",
-      "TQR-DW-250ML-RET-PCH",
-      "TQR-DW-250ML-RET-BTL",
-      "TQR-DW-250ML-RSL-PCH",
-      "TQR-DW-250ML-RSL-BTL",
-    ]);
+    expect(skus).toEqual(["TQR-DW-250ML-PCH", "TQR-DW-250ML-BTL"]);
 
-    // Section 1 Pouch stock links ONLY to Pouch row; Bottle stock links ONLY to Bottle row
-    expect(payload.variants.find((v) => v.sku === "TQR-DW-250ML-WS-PCH")?.opening_stock).toBe(12);
-    expect(payload.variants.find((v) => v.sku === "TQR-DW-250ML-WS-BTL")?.opening_stock).toBe(5);
-    expect(payload.variants.find((v) => v.sku === "TQR-DW-250ML-RET-PCH")?.opening_stock).toBe(0);
-    expect(payload.variants.find((v) => v.sku === "TQR-DW-250ML-RET-BTL")?.opening_stock).toBe(0);
+    const pouchVar = payload.variants.find((v) => v.sku === "TQR-DW-250ML-PCH");
+    const bottleVar = payload.variants.find((v) => v.sku === "TQR-DW-250ML-BTL");
+    expect(pouchVar).toMatchObject({
+      name: "250ml (Pouch)",
+      opening_stock: 12,
+      cost_price: 22,
+      selling_price: 38,
+    });
+    expect(bottleVar).toMatchObject({
+      name: "250ml (Bottle)",
+      opening_stock: 5,
+      cost_price: 26.78,
+      selling_price: 45,
+    });
 
     const parsedMeta = parseTierPricing(payload.tier_pricing);
     expect(parsedMeta?.pre_packed_meta).toMatchObject({
-      "TQR-DW-250ML-WS-PCH": "pouch",
-      "TQR-DW-250ML-WS-BTL": "bottle",
-      "TQR-DW-250ML-RET-PCH": "pouch",
-      "TQR-DW-250ML-RET-BTL": "bottle",
-      "TQR-DW-250ML-RSL-PCH": "pouch",
-      "TQR-DW-250ML-RSL-BTL": "bottle",
+      "TQR-DW-250ML-PCH": "pouch",
+      "TQR-DW-250ML-BTL": "bottle",
+    });
+    expect(parsedMeta?.tiers["TQR-DW-250ML-PCH"]).toMatchObject({
+      packaging_type: "pouch",
+      wholesale_price: 34,
+      wholesale_cost: 24,
+      retail_price: 38,
+      retail_cost: 22,
+      reseller_price: 36,
+      reseller_cost: 22,
+    });
+    expect(parsedMeta?.tiers["TQR-DW-250ML-BTL"]).toMatchObject({
+      packaging_type: "bottle",
+      wholesale_price: 40,
+      wholesale_cost: 29,
+      retail_price: 45,
+      retail_cost: 26.78,
+      reseller_price: 42,
+      reseller_cost: 26.78,
     });
 
-    // Rehydrating back restores both Pouch and Bottle entries cleanly across all 3 customer tiers
+    // Rehydrating back restores both Pouch and Bottle entries cleanly across all 3 customer tiers with shared SKUs
     const rehydrated = hydrateProductFormState({
       id: "prod-dw",
       name: "Dish wash ( lemon )",
@@ -485,17 +504,21 @@ describe("product editor hydration and payload assembly", () => {
       })),
     });
 
-    expect(rehydrated.wholesalerPackages.map((r) => [r.sku, r.packagingType])).toEqual([
-      ["TQR-DW-250ML-WS-PCH", "pouch"],
-      ["TQR-DW-250ML-WS-BTL", "bottle"],
+    expect(rehydrated.prePackedPackages.map((r) => [r.sku, r.packagingType, r.quantity])).toEqual([
+      ["TQR-DW-250ML-PCH", "pouch", 12],
+      ["TQR-DW-250ML-BTL", "bottle", 5],
     ]);
-    expect(rehydrated.retailerPackages.map((r) => [r.sku, r.packagingType])).toEqual([
-      ["TQR-DW-250ML-RET-PCH", "pouch"],
-      ["TQR-DW-250ML-RET-BTL", "bottle"],
+    expect(rehydrated.wholesalerPackages.map((r) => [r.sku, r.packagingType, r.selling_price, r.cost_price])).toEqual([
+      ["TQR-DW-250ML-PCH", "pouch", 34, 24],
+      ["TQR-DW-250ML-BTL", "bottle", 40, 29],
     ]);
-    expect(rehydrated.resellerPackages.map((r) => [r.sku, r.packagingType])).toEqual([
-      ["TQR-DW-250ML-RSL-PCH", "pouch"],
-      ["TQR-DW-250ML-RSL-BTL", "bottle"],
+    expect(rehydrated.retailerPackages.map((r) => [r.sku, r.packagingType, r.selling_price, r.cost_price])).toEqual([
+      ["TQR-DW-250ML-PCH", "pouch", 38, 22],
+      ["TQR-DW-250ML-BTL", "bottle", 45, 26.78],
+    ]);
+    expect(rehydrated.resellerPackages.map((r) => [r.sku, r.packagingType, r.selling_price, r.cost_price])).toEqual([
+      ["TQR-DW-250ML-PCH", "pouch", 36, 22],
+      ["TQR-DW-250ML-BTL", "bottle", 42, 26.78],
     ]);
   });
 });

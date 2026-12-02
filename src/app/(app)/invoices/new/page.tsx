@@ -32,6 +32,7 @@ import {
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   formatVariantPackDisplay,
+  getCategoryVariantCostPrice,
   getCategoryVariantSellingPrice,
   supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
@@ -143,7 +144,11 @@ function NewInvoiceForm() {
               selling_price: Number(v.selling_price) || 0,
               unit_price: Number(v.selling_price) || 0,
               wholesale_price: v.wholesale_price,
+              wholesale_cost: v.wholesale_cost,
+              retail_price: v.retail_price,
+              retail_cost: v.retail_cost,
               reseller_price: v.reseller_price,
+              reseller_cost: v.reseller_cost,
               tax_rate: Number(v.tax_rate) || 18,
               current_stock: Number(v.current_stock) || 0,
               stock_on_hand: Number(v.current_stock) || 0,
@@ -227,6 +232,7 @@ function NewInvoiceForm() {
           setLines([
             {
               ...first,
+              cost_price: getCategoryVariantCostPrice(first, initialCat),
               unit_price: getCategoryVariantSellingPrice(first, initialCat),
               quantity: 1,
               discount_percent: 0,
@@ -323,6 +329,7 @@ function NewInvoiceForm() {
         return {
           ...line,
           ...matched,
+          cost_price: getCategoryVariantCostPrice(matched, nextCat),
           unit_price: getCategoryVariantSellingPrice(matched, nextCat),
         };
       })
@@ -336,6 +343,7 @@ function NewInvoiceForm() {
     copy[idx] = {
       ...copy[idx],
       ...match,
+      cost_price: getCategoryVariantCostPrice(match, activeCategory),
       unit_price: getCategoryVariantSellingPrice(match, activeCategory),
     };
     setLines(copy);
@@ -384,6 +392,7 @@ function NewInvoiceForm() {
       ...lines,
       {
         ...nextVariant,
+        cost_price: getCategoryVariantCostPrice(nextVariant, activeCategory),
         unit_price: getCategoryVariantSellingPrice(nextVariant, activeCategory),
         quantity: 1,
         discount_percent: 0,

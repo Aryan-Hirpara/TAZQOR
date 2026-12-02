@@ -5,7 +5,11 @@ import {
   encodeComboRecipe,
   parseComboRecipe,
 } from "@/lib/products/combo-pack";
-import { parseTierPricing, type PrePackedPackagingType } from "@/lib/products/tier-pricing";
+import {
+  parseTierPricing,
+  resolveTierPriceItem,
+  type PrePackedPackagingType,
+} from "@/lib/products/tier-pricing";
 import { resolveVariantPackagingType } from "@/lib/products/variant-category";
 import {
   mapProductRecordToEditorSource,
@@ -22,7 +26,11 @@ export interface ProductVariant {
   cost_price: number;
   selling_price: number;
   wholesale_price?: number;
+  wholesale_cost?: number;
+  retail_price?: number;
+  retail_cost?: number;
   reseller_price?: number;
+  reseller_cost?: number;
   tax_rate: number;
   reorder_level: number;
   current_stock: number;
@@ -43,6 +51,8 @@ export interface Product {
   hsn: string;
   status: 'active' | 'inactive';
   is_combo?: boolean;
+  bulk_liquid_liters?: number;
+  bulk_liquid_cost?: number;
   variants: ProductVariant[];
 }
 
@@ -84,10 +94,7 @@ export async function getProducts(query?: { search?: string; categoryId?: string
             ? Number(stock.total_quantity_on_hand)
             : 0;
 
-          const variantTier =
-            tierPricing?.tiers?.[v.sku] ||
-            tierPricing?.tiers?.[v.pack_size] ||
-            tierPricing?.tiers?.[v.name];
+          const variantTier = resolveTierPriceItem(tierPricing, v);
 
           return {
             id: v.id,
@@ -101,9 +108,25 @@ export async function getProducts(query?: { search?: string; categoryId?: string
               variantTier?.wholesale_price !== undefined
                 ? Number(variantTier.wholesale_price)
                 : undefined,
+            wholesale_cost:
+              variantTier?.wholesale_cost !== undefined
+                ? Number(variantTier.wholesale_cost)
+                : undefined,
+            retail_price:
+              variantTier?.retail_price !== undefined
+                ? Number(variantTier.retail_price)
+                : undefined,
+            retail_cost:
+              variantTier?.retail_cost !== undefined
+                ? Number(variantTier.retail_cost)
+                : undefined,
             reseller_price:
               variantTier?.reseller_price !== undefined
                 ? Number(variantTier.reseller_price)
+                : undefined,
+            reseller_cost:
+              variantTier?.reseller_cost !== undefined
+                ? Number(variantTier.reseller_cost)
                 : undefined,
             tax_rate: v.tax_rates?.rate !== undefined ? Number(v.tax_rates.rate) : 18,
             reorder_level: Number(v.reorder_level) || 0,
@@ -117,7 +140,10 @@ export async function getProducts(query?: { search?: string; categoryId?: string
             combo_items: isCombo ? productLevelRecipe! : undefined,
             packaging_type: isCombo
               ? null
-              : resolveVariantPackagingType(v, tierPricing?.pre_packed_meta),
+              : resolveVariantPackagingType(
+                  { ...v, packaging_type: variantTier?.packaging_type ?? null },
+                  tierPricing?.pre_packed_meta
+                ),
           };
         });
 
@@ -132,6 +158,8 @@ export async function getProducts(query?: { search?: string; categoryId?: string
           hsn: p.hsn || "",
           status: p.status === "inactive" ? "inactive" : "active",
           is_combo: Boolean(productLevelRecipe && productLevelRecipe.length > 0) || variants.some((v) => v.is_combo),
+          bulk_liquid_liters: tierPricing?.bulk_liquid?.quantity_liters,
+          bulk_liquid_cost: tierPricing?.bulk_liquid?.cost_per_liter,
           variants,
         };
       });

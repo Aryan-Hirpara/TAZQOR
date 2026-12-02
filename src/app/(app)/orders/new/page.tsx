@@ -27,6 +27,7 @@ import {
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   formatVariantPackDisplay,
+  getCategoryVariantCostPrice,
   getCategoryVariantSellingPrice,
   supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
@@ -115,7 +116,11 @@ export default function NewOrderPage() {
               cost_price: Number(v.cost_price) || 0,
               selling_price: Number(v.selling_price) || 0,
               wholesale_price: v.wholesale_price,
+              wholesale_cost: v.wholesale_cost,
+              retail_price: v.retail_price,
+              retail_cost: v.retail_cost,
               reseller_price: v.reseller_price,
+              reseller_cost: v.reseller_cost,
               current_stock: Number(v.current_stock) || 0,
               is_combo: v.is_combo,
               packaging_type: v.packaging_type ?? null,
@@ -137,7 +142,7 @@ export default function NewOrderPage() {
               pack_size: first.pack,
               quantity: 1,
               unit_price: getCategoryVariantSellingPrice(first, initialCategory),
-              cost_price: first.cost_price,
+              cost_price: getCategoryVariantCostPrice(first, initialCategory),
               stock_available: stockInfo.availableUnits,
             },
           ]);
@@ -178,7 +183,7 @@ export default function NewOrderPage() {
             pack_size: first.pack,
             quantity: 1,
             unit_price: getCategoryVariantSellingPrice(first, nextCategory),
-            cost_price: first.cost_price,
+            cost_price: getCategoryVariantCostPrice(first, nextCategory),
             stock_available: stockInfo.availableUnits,
           },
         ];
@@ -196,7 +201,7 @@ export default function NewOrderPage() {
           product_name: matched.prod_name,
           pack_size: matched.pack,
           unit_price: getCategoryVariantSellingPrice(matched, nextCategory),
-          cost_price: matched.cost_price,
+          cost_price: getCategoryVariantCostPrice(matched, nextCategory),
           stock_available: stockInfo.availableUnits,
         };
       });
@@ -218,7 +223,7 @@ export default function NewOrderPage() {
         pack_size: picked.pack,
         quantity: 1,
         unit_price: getCategoryVariantSellingPrice(picked, activeCategory),
-        cost_price: picked.cost_price,
+        cost_price: getCategoryVariantCostPrice(picked, activeCategory),
         stock_available: stockInfo.availableUnits,
       },
     ]);
@@ -235,7 +240,7 @@ export default function NewOrderPage() {
       product_name: match.prod_name,
       pack_size: match.pack,
       unit_price: getCategoryVariantSellingPrice(match, activeCategory),
-      cost_price: match.cost_price,
+      cost_price: getCategoryVariantCostPrice(match, activeCategory),
       stock_available: stockInfo.availableUnits,
     };
     setLines(copy);
