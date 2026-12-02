@@ -10,6 +10,7 @@ export interface TierPriceItem {
   retail_price?: number;
   retail_cost?: number;
   packaging_type?: PrePackedPackagingType;
+  is_pre_packed?: boolean;
 }
 
 export interface TierPricingData {

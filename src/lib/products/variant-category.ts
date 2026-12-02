@@ -18,6 +18,10 @@ export interface CategoryVariantLike {
   current_stock: number;
   is_combo?: boolean;
   packaging_type?: PrePackedPackagingType | null;
+  is_pre_packed?: boolean;
+  has_batches?: boolean;
+  bulk_liquid_liters?: number;
+  bulk_liquid_cost?: number;
 }
 
 export type VariantTargetCategory = CustomerCategory | "universal";
@@ -386,4 +390,174 @@ export function findMatchingVariantForCategory<T extends CategoryVariantLike>(
  */
 export function supportsGeneralPackaging(category: CustomerCategory): boolean {
   return category === "retailer" || category === "reseller";
+}
+
+/**
+ * Returns true when a non-internal variant represents a physical packaged stock SKU
+ * (e.g., ready-made pouch from Section 1, Bottle variant, combo pack, live stock > 0,
+ * or variant with inventory batches) rather than a pure bulk/loose category price tier.
+ */
+export function isPhysicalReadyVariant(
+  v: Pick<
+    CategoryVariantLike,
+    "sku" | "name" | "pack_size" | "is_combo" | "packaging_type" | "is_pre_packed" | "has_batches" | "current_stock"
+  >
+): boolean {
+  if (isInternalStockVariant(v)) return false;
+  if (v.is_combo) return true;
+  if (resolveVariantPackagingType(v) === "bottle") return true;
+  if (v.is_pre_packed || v.has_batches) return true;
+  if ((Number(v.current_stock) || 0) > 0) return true;
+  return false;
+}
+
+export interface StockAvailabilityBySource {
+  readyMadeStock: number;
+  bulkLiters: number;
+  bulkCostPerLiter: number;
+  bulkPackCost: number;
+  convertibleFromBulk: number;
+  packLiters: number | null;
+  hasBulkTank: boolean;
+  isPouchVariant: boolean;
+  supportsReadyMadeToggle: boolean;
+}
+
+/**
+ * Splits a variant's fulfillable stock into two explicit physical sources:
+ * 1. Ready-Made packaged units in hand (own batch + compatible same-size siblings)
+ * 2. Bulk Chemical Liquid tank capacity (-BULK-LOOSE) convertible into this pack size
+ */
+export function computeStockAvailabilityBySource<T extends CategoryVariantLike>(
+  target: T,
+  allCatalogVariants: T[]
+): StockAvailabilityBySource {
+  const eff = computeEffectiveVariantStock(target, allCatalogVariants);
+  const readyMadeStock = eff.ownStock + eff.siblingPackStock;
+
+  let hasBulkTank = false;
+  let bulkCostPerLiter = Number(target.bulk_liquid_cost) || 0;
+  for (const v of allCatalogVariants) {
+    if (v.product_id !== target.product_id) continue;
+    if (isBulkLiquidVariant(v)) {
+      hasBulkTank = true;
+      if (Number(v.cost_price) > 0) {
+        bulkCostPerLiter = Number(v.cost_price);
+      }
+    }
+  }
+  if (!hasBulkTank && Number(target.bulk_liquid_liters) > 0) {
+    hasBulkTank = true;
+  }
+
+  const isPouchVariant = resolveVariantPackagingType(target) === "pouch";
+  const packLiters = eff.packLiters;
+  const bulkPackCost =
+    packLiters && packLiters > 0 && bulkCostPerLiter > 0
+      ? Math.round(packLiters * bulkCostPerLiter * 100) / 100
+      : 0;
+
+  const supportsReadyMadeToggle = Boolean(
+    !target.is_combo &&
+      readyMadeStock > 0 &&
+      packLiters !== null &&
+      packLiters > 0 &&
+      (hasBulkTank || isPouchVariant)
+  );
+
+  return {
+    readyMadeStock,
+    bulkLiters: eff.bulkLiters,
+    bulkCostPerLiter,
+    bulkPackCost,
+    convertibleFromBulk: eff.convertibleFromBulk,
+    packLiters,
+    hasBulkTank,
+    isPouchVariant,
+    supportsReadyMadeToggle,
+  };
+}
+
+/**
+ * Determines the default stock deduction source ("ready_made" vs "bulk" vs "auto")
+ * for a newly added or updated line item:
+ * - Wholesaler defaults to "ready_made" when pre-packed stock exists (can uncheck for bulk)
+ * - Retailer/Reseller always default to "bulk" (loose or custom manual packaging),
+ *   allowing the user to check "ready_made" when handing over pre-packed stock
+ * - Sizes with 0 ready-made stock always default to "bulk"
+ * - Packaged-only Bottle items without Bulk Tank capability default to "ready_made"
+ */
+export function resolveDefaultLineStockSource<T extends CategoryVariantLike>(params: {
+  variant: T | undefined;
+  allCatalogVariants: T[];
+  customerCategory: CustomerCategory;
+}): "auto" | "ready_made" | "bulk" {
+  const { variant, allCatalogVariants, customerCategory } = params;
+  if (!variant || variant.is_combo) return "auto";
+
+  const avail = computeStockAvailabilityBySource(variant, allCatalogVariants);
+  const canUseBulk =
+    avail.packLiters !== null &&
+    avail.packLiters > 0 &&
+    (avail.hasBulkTank || avail.isPouchVariant);
+
+  if (!canUseBulk) {
+    return "ready_made";
+  }
+
+  if (avail.readyMadeStock <= 0) {
+    return "bulk";
+  }
+
+  if (!supportsGeneralPackaging(customerCategory)) {
+    return "ready_made";
+  }
+
+  return "bulk";
+}
+
+/**
+ * Computes available unit count & display cost strictly matching the chosen stock source.
+ */
+export function getLineStockAndCostForSource<T extends CategoryVariantLike>(params: {
+  variant: T;
+  allCatalogVariants: T[];
+  customerCategory: CustomerCategory;
+  stockSource?: "auto" | "ready_made" | "bulk";
+}): {
+  availableUnits: number;
+  costPrice: number;
+  avail: StockAvailabilityBySource;
+} {
+  const { variant, allCatalogVariants, customerCategory, stockSource = "auto" } = params;
+  const avail = computeStockAvailabilityBySource(variant, allCatalogVariants);
+
+  let availableUnits: number;
+  if (variant.is_combo) {
+    availableUnits = avail.readyMadeStock;
+  } else if (stockSource === "ready_made") {
+    availableUnits = avail.readyMadeStock;
+  } else if (stockSource === "bulk") {
+    availableUnits = avail.convertibleFromBulk;
+  } else {
+    availableUnits = avail.readyMadeStock + avail.convertibleFromBulk;
+  }
+
+  let costPrice = getCategoryVariantCostPrice(variant, customerCategory);
+  if (stockSource === "ready_made") {
+    const readyCost =
+      Number(variant.cost_price) ||
+      Number(variant.wholesale_cost) ||
+      costPrice;
+    costPrice = readyCost;
+  } else if (stockSource === "bulk") {
+    const nonPkgCost =
+      variant.retail_cost ??
+      variant.reseller_cost ??
+      (avail.bulkPackCost > 0 ? avail.bulkPackCost : undefined) ??
+      costPrice;
+    costPrice = Number(nonPkgCost) || 0;
+  }
+
+  return { availableUnits, costPrice, avail };
 }

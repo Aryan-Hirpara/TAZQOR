@@ -72,6 +72,10 @@ describe("product editor hydration and payload assembly", () => {
       resellerPackages: hydrated.resellerPackages,
     });
 
+    const parsedPkgMeta = parseTierPricing(payload.tier_pricing);
+    expect(parsedPkgMeta?.tiers["TQR-DW-1L-BTL"]?.is_pre_packed).toBeUndefined();
+    expect(parsedPkgMeta?.tiers["TQR-DW-250M"]).toBeUndefined(); // universal SKU keeps null tier metadata unless configured
+
     const bulk = payload.variants.find((v) => v.sku === "TQR-DW-BULK-LOOSE");
     expect(bulk?.opening_stock).toBe(50);
     expect(bulk?.cost_price).toBe(40);

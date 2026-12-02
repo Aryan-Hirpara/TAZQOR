@@ -3,14 +3,18 @@ import {
   type CategoryVariantLike,
   arePackagingTypesCompatible,
   computeEffectiveVariantStock,
+  computeStockAvailabilityBySource,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   formatVariantPackDisplay,
   getCategoryVariantCostPrice,
   getCategoryVariantSellingPrice,
+  getLineStockAndCostForSource,
   getVariantCategory,
   isInternalStockVariant,
+  isPhysicalReadyVariant,
   parsePackLiters,
+  resolveDefaultLineStockSource,
   resolveVariantPackagingType,
   supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
@@ -335,5 +339,119 @@ describe("variant category filtering and pricing", () => {
     expect(findMatchingVariantForCategory(ll1L, catalog, "retailer")?.id).toBe("ll-1l");
     // Switching a Retailer-only 10L pack to Wholesaler falls back to Wholesale-eligible 1L pack
     expect(findMatchingVariantForCategory(ll10L, catalog, "wholesaler")?.id).toBe("ll-1l");
+  });
+
+  it("distinguishes physical ready-made stock variants from bulk-only category rate entries and resolves dynamic stock sources", () => {
+    const bulkTank: CategoryVariantLike = {
+      id: "ll-bulk",
+      product_id: "prod-ll",
+      name: "Loose Refill (Bulk Liquid)",
+      pack_size: "Loose Refill (L)",
+      sku: "TQR-LL-BULK-LOOSE",
+      cost_price: 46.8,
+      selling_price: 46.8,
+      current_stock: 20,
+    };
+    const ll1L: CategoryVariantLike = {
+      id: "ll-1l",
+      product_id: "prod-ll",
+      name: "1L (Pouch)",
+      pack_size: "1L",
+      sku: "TQR-LL-1L-PCH",
+      cost_price: 50.3,
+      selling_price: 62,
+      wholesale_price: 58,
+      wholesale_cost: 50.3,
+      retail_price: 62,
+      retail_cost: 46.8,
+      reseller_price: 62,
+      reseller_cost: 46.8,
+      current_stock: 6,
+      packaging_type: "pouch",
+      is_pre_packed: true,
+      has_batches: true,
+    };
+    const ll5L: CategoryVariantLike = {
+      id: "ll-5l",
+      product_id: "prod-ll",
+      name: "5L (Pouch)",
+      pack_size: "5L",
+      sku: "TQR-LL-5L-PCH",
+      cost_price: 234,
+      selling_price: 287,
+      wholesale_price: 285,
+      wholesale_cost: 237.5,
+      retail_price: 287,
+      retail_cost: 234,
+      current_stock: 0,
+      packaging_type: "pouch",
+      is_pre_packed: false,
+      has_batches: false,
+    };
+    const dwBottle: CategoryVariantLike = {
+      id: "dw-btl",
+      product_id: "prod-dw",
+      name: "250ml (Bottle)",
+      pack_size: "250ml",
+      sku: "TQR-DW-250ML-BTL",
+      cost_price: 26.78,
+      selling_price: 45,
+      retail_price: 45,
+      retail_cost: 26.78,
+      current_stock: 4,
+      packaging_type: "bottle",
+    };
+
+    const catalog = [bulkTank, ll1L, ll5L, dwBottle];
+
+    expect(isPhysicalReadyVariant(ll1L)).toBe(true);
+    expect(isPhysicalReadyVariant(dwBottle)).toBe(true);
+    expect(isPhysicalReadyVariant(ll5L)).toBe(false); // Pure category rate entry (0 pouches)
+    expect(isPhysicalReadyVariant(bulkTank)).toBe(false); // Internal bulk tank
+
+    const avail1L = computeStockAvailabilityBySource(ll1L, catalog);
+    expect(avail1L.readyMadeStock).toBe(6);
+    expect(avail1L.bulkLiters).toBe(20);
+    expect(avail1L.convertibleFromBulk).toBe(20);
+    expect(avail1L.supportsReadyMadeToggle).toBe(true);
+
+    const avail5L = computeStockAvailabilityBySource(ll5L, catalog);
+    expect(avail5L.readyMadeStock).toBe(0);
+    expect(avail5L.convertibleFromBulk).toBe(4);
+    expect(avail5L.supportsReadyMadeToggle).toBe(false);
+
+    // Defaults: Wholesaler 1L -> ready_made; Retailer 1L -> bulk (even with packaging);
+    // 5L -> bulk; Dish Wash Bottle without bulk tank -> ready_made
+    expect(
+      resolveDefaultLineStockSource({ variant: ll1L, allCatalogVariants: catalog, customerCategory: "wholesaler" })
+    ).toBe("ready_made");
+    expect(
+      resolveDefaultLineStockSource({ variant: ll1L, allCatalogVariants: catalog, customerCategory: "retailer" })
+    ).toBe("bulk");
+    expect(
+      resolveDefaultLineStockSource({ variant: ll5L, allCatalogVariants: catalog, customerCategory: "wholesaler" })
+    ).toBe("bulk");
+    expect(
+      resolveDefaultLineStockSource({ variant: dwBottle, allCatalogVariants: catalog, customerCategory: "retailer" })
+    ).toBe("ready_made");
+
+    // Cost and available units match selected stock source strictly
+    const readyCheck = getLineStockAndCostForSource({
+      variant: ll1L,
+      allCatalogVariants: catalog,
+      customerCategory: "retailer",
+      stockSource: "ready_made",
+    });
+    expect(readyCheck.availableUnits).toBe(6);
+    expect(readyCheck.costPrice).toBe(50.3);
+
+    const bulkCheck = getLineStockAndCostForSource({
+      variant: ll1L,
+      allCatalogVariants: catalog,
+      customerCategory: "retailer",
+      stockSource: "bulk",
+    });
+    expect(bulkCheck.availableUnits).toBe(20);
+    expect(bulkCheck.costPrice).toBe(46.8);
   });
 });

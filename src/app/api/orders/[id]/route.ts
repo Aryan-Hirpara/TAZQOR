@@ -6,13 +6,14 @@ import {
   parseComboRecipe,
 } from "@/lib/products/combo-pack";
 import {
-  type AllocationBatchPoolItem,
-  type AllocationVariantMeta,
   allocateOrderDeliveryStock,
+  attachStockSourcePreferences,
+  buildAllocationMetaMaps,
+  type AllocationDbVariantRow,
 } from "@/lib/orders/order-stock-allocation";
 import {
   formatNotesWithPackaging,
-  parsePackagingChargeAndNotes,
+  parseOrderDocumentMetadata,
 } from "@/lib/orders/order-packaging";
 
 // ============================================================
@@ -110,7 +111,11 @@ export async function PATCH(
     }
 
     const previousStatus: string = order.status;
-    const { packagingCharge, cleanNotes } = parsePackagingChargeAndNotes((order as any).notes);
+    const {
+      packagingCharge,
+      stockSources,
+      cleanNotes,
+    } = parseOrderDocumentMetadata((order as any).notes);
 
     // No-op guard
     if (previousStatus === newStatus) {
@@ -153,8 +158,8 @@ export async function PATCH(
           if (parsed && parsed.length > 0) recipeByVariantId.set(vm.id, parsed);
         }
 
-        // Build deductions (handle combo expansions)
-        const deductions = expandComboStockDeductions(
+        // Build deductions (handle combo expansions + explicit line stock-source selection)
+        const baseDeductions = expandComboStockDeductions(
           orderItems.map((it) => ({
             itemId: it.id,
             variantId: it.product_variant_id,
@@ -162,13 +167,18 @@ export async function PATCH(
           })),
           recipeByVariantId
         );
+        const deductions = attachStockSourcePreferences(
+          baseDeductions,
+          orderItems,
+          stockSources
+        );
 
         const targetVariantIds = Array.from(new Set(deductions.map((d) => d.targetVariantId)));
 
         // Fetch metadata for target variants & sibling variants on the same product (for shared packs / bulk liquid)
         const { data: targetVarRows } = await auth.db
           .from("product_variants")
-          .select("id, product_id, sku, name, pack_size, products(name)")
+          .select("id, product_id, sku, name, pack_size, products(name, image_url)")
           .in("id", targetVariantIds);
 
         const productIds = Array.from(
@@ -179,28 +189,15 @@ export async function PATCH(
           productIds.length > 0
             ? await auth.db
                 .from("product_variants")
-                .select("id, product_id, sku, name, pack_size, products(name)")
+                .select("id, product_id, sku, name, pack_size, products(name, image_url)")
                 .eq("business_id", businessId)
                 .in("product_id", productIds)
             : { data: targetVarRows || [] };
 
-        const variantMetaById = new Map<string, AllocationVariantMeta>();
-        const variantsByProductId = new Map<string, AllocationVariantMeta[]>();
-        for (const r of (siblingVarRows || []) as any[]) {
-          const meta: AllocationVariantMeta = {
-            id: r.id,
-            product_id: r.product_id,
-            sku: r.sku || "",
-            name: r.name || "",
-            pack_size: r.pack_size || "",
-            product_name: r.products?.name || "Product",
-            is_combo: recipeByVariantId.has(r.id),
-          };
-          variantMetaById.set(r.id, meta);
-          const list = variantsByProductId.get(r.product_id) || [];
-          list.push(meta);
-          variantsByProductId.set(r.product_id, list);
-        }
+        const { variantMetaById, variantsByProductId } = buildAllocationMetaMaps(
+          (siblingVarRows || []) as AllocationDbVariantRow[],
+          recipeByVariantId
+        );
 
         const poolVariantIds = Array.from(
           new Set([...targetVariantIds, ...Array.from(variantMetaById.keys())])
@@ -236,7 +233,10 @@ export async function PATCH(
         }
 
         // Build FEFO batch pool per variant
-        const batchesByVariant = new Map<string, AllocationBatchPoolItem[]>();
+        const batchesByVariant = new Map<
+          string,
+          Array<{ batch_id: string; product_variant_id: string; remaining: number }>
+        >();
         for (const b of (batchRows || []) as any[]) {
           const avail = sohByBatch.get(b.id) || 0;
           if (avail <= 0) continue;

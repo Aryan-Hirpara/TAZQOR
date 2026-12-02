@@ -28,20 +28,23 @@ import {
 import { CUSTOMER_CATEGORY_META } from "@/lib/customers/customer-category";
 import {
   type CategoryVariantLike,
-  computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   formatVariantPackDisplay,
-  getCategoryVariantCostPrice,
   getCategoryVariantSellingPrice,
+  getLineStockAndCostForSource,
+  resolveDefaultLineStockSource,
   supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
 import {
   applyPackagingChargeToInvoiceTotals,
   computeGeneralPackagingCharge,
-  formatNotesWithPackaging,
-  parsePackagingChargeAndNotes,
+  formatDocumentNotes,
+  parseOrderDocumentMetadata,
+  resolveLineStockSource,
+  type StockDeductionSource,
 } from "@/lib/orders/order-packaging";
+import { LineStockSourceSelector } from "@/components/orders/LineStockSourceSelector";
 
 interface VariantOption extends CategoryVariantLike {
   variant_id: string;
@@ -56,6 +59,7 @@ interface VariantOption extends CategoryVariantLike {
 interface BillLineItem extends VariantOption {
   quantity: number;
   discount_percent: number;
+  stock_source: StockDeductionSource;
 }
 
 function getDefaultDates() {
@@ -154,12 +158,21 @@ function NewInvoiceForm() {
               stock_on_hand: Number(v.current_stock) || 0,
               is_combo: Boolean(v.is_combo),
               packaging_type: v.packaging_type ?? null,
+              is_pre_packed: v.is_pre_packed,
+              has_batches: v.has_batches,
+              bulk_liquid_liters: p.bulk_liquid_liters,
+              bulk_liquid_cost: p.bulk_liquid_cost,
             });
           }
         }
         const resolvedVariants = flatVariants.map((fv) => {
-          const eff = computeEffectiveVariantStock(fv, flatVariants);
-          return { ...fv, stock_on_hand: eff.availableUnits };
+          const stockInfo = getLineStockAndCostForSource({
+            variant: fv,
+            allCatalogVariants: flatVariants,
+            customerCategory: "retailer",
+            stockSource: "auto",
+          });
+          return { ...fv, stock_on_hand: stockInfo.availableUnits };
         });
         setVariants(resolvedVariants);
 
@@ -189,7 +202,7 @@ function NewInvoiceForm() {
             setSourceOrderId(ord.id);
             const ordCustCat: CustomerCategory =
               custs.find((c) => c.id === ord.customer_id)?.type || "retailer";
-            const { packagingCharge } = parsePackagingChargeAndNotes(ord.notes);
+            const { packagingCharge, stockSources } = parseOrderDocumentMetadata(ord.notes);
             if (packagingCharge > 0 && supportsGeneralPackaging(ordCustCat)) {
               setTakePackaging(true);
               setPackagingChargeInput(packagingCharge);
@@ -199,14 +212,37 @@ function NewInvoiceForm() {
             }
 
             const loadedLines: BillLineItem[] = (ord.order_items || [])
-              .map((it: any) => {
+              .map((it: any, idx: number) => {
                 const matched = resolvedVariants.find((v) => v.variant_id === it.product_variant_id);
                 if (!matched) return null;
+                const explicitSrc = resolveLineStockSource(
+                  stockSources,
+                  it.id,
+                  idx,
+                  it.product_variant_id
+                );
+                const resolvedSrc =
+                  explicitSrc !== "auto"
+                    ? explicitSrc
+                    : resolveDefaultLineStockSource({
+                        variant: matched,
+                        allCatalogVariants: resolvedVariants,
+                        customerCategory: ordCustCat,
+                      });
+                const stockInfo = getLineStockAndCostForSource({
+                  variant: matched,
+                  allCatalogVariants: resolvedVariants,
+                  customerCategory: ordCustCat,
+                  stockSource: resolvedSrc,
+                });
                 return {
                   ...matched,
                   quantity: Number(it.quantity) || 1,
                   unit_price: Number(it.unit_price) || matched.unit_price,
+                  cost_price: stockInfo.costPrice,
+                  stock_on_hand: stockInfo.availableUnits,
                   discount_percent: 0,
+                  stock_source: resolvedSrc,
                 };
               })
               .filter(Boolean) as BillLineItem[];
@@ -229,13 +265,26 @@ function NewInvoiceForm() {
         const initialEligible = filterVariantsForCustomerCategory(resolvedVariants, initialCat);
         if (initialEligible.length > 0) {
           const first = initialEligible[0];
+          const defaultSrc = resolveDefaultLineStockSource({
+            variant: first,
+            allCatalogVariants: resolvedVariants,
+            customerCategory: initialCat,
+          });
+          const stockInfo = getLineStockAndCostForSource({
+            variant: first,
+            allCatalogVariants: resolvedVariants,
+            customerCategory: initialCat,
+            stockSource: defaultSrc,
+          });
           setLines([
             {
               ...first,
-              cost_price: getCategoryVariantCostPrice(first, initialCat),
+              cost_price: stockInfo.costPrice,
+              stock_on_hand: stockInfo.availableUnits,
               unit_price: getCategoryVariantSellingPrice(first, initialCat),
               quantity: 1,
               discount_percent: 0,
+              stock_source: defaultSrc,
             },
           ]);
         }
@@ -278,15 +327,39 @@ function NewInvoiceForm() {
       toast.error("This order has no line items.");
       return;
     }
+    const { packagingCharge, stockSources } = parseOrderDocumentMetadata(ord.notes);
     const newLines: BillLineItem[] = items
-      .map((it: any) => {
+      .map((it: any, idx: number) => {
         const matched = variants.find((v) => v.variant_id === it.product_variant_id);
         if (!matched) return null;
+        const explicitSrc = resolveLineStockSource(
+          stockSources,
+          it.id,
+          idx,
+          it.product_variant_id
+        );
+        const resolvedSrc =
+          explicitSrc !== "auto"
+            ? explicitSrc
+            : resolveDefaultLineStockSource({
+                variant: matched,
+                allCatalogVariants: variants,
+                customerCategory: activeCategory,
+              });
+        const stockInfo = getLineStockAndCostForSource({
+          variant: matched,
+          allCatalogVariants: variants,
+          customerCategory: activeCategory,
+          stockSource: resolvedSrc,
+        });
         return {
           ...matched,
           quantity: Number(it.quantity) || 1,
           unit_price: Number(it.unit_price) || matched.unit_price,
+          cost_price: stockInfo.costPrice,
+          stock_on_hand: stockInfo.availableUnits,
           discount_percent: 0,
+          stock_source: resolvedSrc,
         };
       })
       .filter(Boolean) as BillLineItem[];
@@ -295,7 +368,6 @@ function NewInvoiceForm() {
       toast.error("Products from this order are no longer active in catalog.");
       return;
     }
-    const { packagingCharge } = parsePackagingChargeAndNotes(ord.notes);
     if (packagingCharge > 0 && supportsGeneralPackaging(activeCategory)) {
       setTakePackaging(true);
       setPackagingChargeInput(packagingCharge);
@@ -326,11 +398,24 @@ function NewInvoiceForm() {
         const currentVar = variants.find((v) => v.variant_id === line.variant_id);
         const matched =
           findMatchingVariantForCategory(currentVar, variants, nextCat) || nextEligible[0];
+        const defaultSrc = resolveDefaultLineStockSource({
+          variant: matched,
+          allCatalogVariants: variants,
+          customerCategory: nextCat,
+        });
+        const stockInfo = getLineStockAndCostForSource({
+          variant: matched,
+          allCatalogVariants: variants,
+          customerCategory: nextCat,
+          stockSource: defaultSrc,
+        });
         return {
           ...line,
           ...matched,
-          cost_price: getCategoryVariantCostPrice(matched, nextCat),
+          cost_price: stockInfo.costPrice,
+          stock_on_hand: stockInfo.availableUnits,
           unit_price: getCategoryVariantSellingPrice(matched, nextCat),
+          stock_source: defaultSrc,
         };
       })
     );
@@ -339,14 +424,77 @@ function NewInvoiceForm() {
   const handleProductChange = (idx: number, variantId: string) => {
     const match = variants.find((v) => v.variant_id === variantId);
     if (!match) return;
+    const defaultSrc = resolveDefaultLineStockSource({
+      variant: match,
+      allCatalogVariants: variants,
+      customerCategory: activeCategory,
+    });
+    const stockInfo = getLineStockAndCostForSource({
+      variant: match,
+      allCatalogVariants: variants,
+      customerCategory: activeCategory,
+      stockSource: defaultSrc,
+    });
     const copy = [...lines];
     copy[idx] = {
       ...copy[idx],
       ...match,
-      cost_price: getCategoryVariantCostPrice(match, activeCategory),
+      cost_price: stockInfo.costPrice,
+      stock_on_hand: stockInfo.availableUnits,
       unit_price: getCategoryVariantSellingPrice(match, activeCategory),
+      stock_source: defaultSrc,
     };
     setLines(copy);
+  };
+
+  const handleLineStockSourceChange = (idx: number, nextSource: StockDeductionSource) => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const match = variants.find((v) => v.variant_id === line.variant_id);
+    if (!match) return;
+    const stockInfo = getLineStockAndCostForSource({
+      variant: match,
+      allCatalogVariants: variants,
+      customerCategory: activeCategory,
+      stockSource: nextSource,
+    });
+    copy[idx] = {
+      ...line,
+      stock_source: nextSource,
+      cost_price: stockInfo.costPrice,
+      stock_on_hand: stockInfo.availableUnits,
+    };
+    setLines(copy);
+  };
+
+  const handleToggleGeneralPackaging = (nextTake: boolean) => {
+    setTakePackaging(nextTake);
+    if (!nextTake) {
+      setPackagingChargeInput("");
+      setLines((prev) =>
+        prev.map((line) => {
+          const match = variants.find((v) => v.variant_id === line.variant_id);
+          if (!match) return line;
+          const revertedSrc = resolveDefaultLineStockSource({
+            variant: match,
+            allCatalogVariants: variants,
+            customerCategory: activeCategory,
+          });
+          const stockInfo = getLineStockAndCostForSource({
+            variant: match,
+            allCatalogVariants: variants,
+            customerCategory: activeCategory,
+            stockSource: revertedSrc,
+          });
+          return {
+            ...line,
+            stock_source: revertedSrc,
+            cost_price: stockInfo.costPrice,
+            stock_on_hand: stockInfo.availableUnits,
+          };
+        })
+      );
+    }
   };
 
   const effectivePackagingCharge = useMemo(
@@ -388,14 +536,27 @@ function NewInvoiceForm() {
       return;
     }
     const nextVariant = eligibleVariants[lines.length % eligibleVariants.length];
+    const defaultSrc = resolveDefaultLineStockSource({
+      variant: nextVariant,
+      allCatalogVariants: variants,
+      customerCategory: activeCategory,
+    });
+    const stockInfo = getLineStockAndCostForSource({
+      variant: nextVariant,
+      allCatalogVariants: variants,
+      customerCategory: activeCategory,
+      stockSource: defaultSrc,
+    });
     setLines([
       ...lines,
       {
         ...nextVariant,
-        cost_price: getCategoryVariantCostPrice(nextVariant, activeCategory),
+        cost_price: stockInfo.costPrice,
+        stock_on_hand: stockInfo.availableUnits,
         unit_price: getCategoryVariantSellingPrice(nextVariant, activeCategory),
         quantity: 1,
         discount_percent: 0,
+        stock_source: defaultSrc,
       },
     ]);
   };
@@ -425,9 +586,22 @@ function NewInvoiceForm() {
       }
       if (!sourceOrderId) {
         for (const l of lines) {
-          if (l.quantity > l.stock_on_hand) {
+          const matchVar = variants.find((v) => v.variant_id === l.variant_id) || l;
+          const liveCheck = getLineStockAndCostForSource({
+            variant: matchVar,
+            allCatalogVariants: variants,
+            customerCategory: activeCategory,
+            stockSource: l.stock_source,
+          });
+          if (l.quantity > liveCheck.availableUnits) {
+            const modeLabel =
+              l.stock_source === "bulk"
+                ? "Bulk Tank"
+                : l.stock_source === "ready_made"
+                ? "ready-made stock"
+                : "stock";
             toast.error(
-              `Insufficient stock for ${l.prod_name} (${l.pack_size}). Required: ${l.quantity}, On hand: ${l.stock_on_hand}`
+              `Insufficient ${modeLabel} for ${l.prod_name} (${l.pack_size}). Required: ${l.quantity}, Available: ${liveCheck.availableUnits}`
             );
             return;
           }
@@ -457,7 +631,10 @@ function NewInvoiceForm() {
           round_off: invoiceTotals.roundOff,
           grand_total: invoiceTotals.grandTotal,
           status: "draft",
-          notes: formatNotesWithPackaging(effectivePackagingCharge, notes),
+          notes: formatDocumentNotes({
+            packagingCharge: effectivePackagingCharge,
+            rawNotes: notes,
+          }),
         })
         .select()
         .single();
@@ -488,10 +665,37 @@ function NewInvoiceForm() {
         };
       });
 
-      const { error: itemsErr } = await supabase.from("invoice_items").insert(itemsToInsert);
+      const { data: insertedInvItems, error: itemsErr } = await supabase
+        .from("invoice_items")
+        .insert(itemsToInsert)
+        .select("id, product_variant_id");
       if (itemsErr) {
         await supabase.from("invoices").delete().eq("id", inv.id);
         throw new Error(itemsErr.message || "Failed to insert invoice line items");
+      }
+
+      const stockSourcesMap: Record<string, StockDeductionSource> = {};
+      (insertedInvItems || []).forEach(
+        (row: { id: string; product_variant_id: string }, idx: number) => {
+          const src = lines[idx]?.stock_source;
+          if (src === "ready_made" || src === "bulk") {
+            stockSourcesMap[row.id] = src;
+            stockSourcesMap[`#${idx}:${row.product_variant_id}`] = src;
+          }
+        }
+      );
+
+      if (Object.keys(stockSourcesMap).length > 0) {
+        await supabase
+          .from("invoices")
+          .update({
+            notes: formatDocumentNotes({
+              packagingCharge: effectivePackagingCharge,
+              stockSources: stockSourcesMap,
+              rawNotes: notes,
+            }),
+          })
+          .eq("id", inv.id);
       }
 
       if (action === "draft") {
@@ -823,7 +1027,7 @@ function NewInvoiceForm() {
                 <div className="space-y-3">
                   {lines.map((line, idx) => {
                     const res = invoiceTotals.items[idx];
-                    const hasStock = line.quantity <= line.stock_on_hand;
+                    const lineVariant = variants.find((v) => v.variant_id === line.variant_id) || line;
                     return (
                       <div
                         key={idx}
@@ -924,53 +1128,61 @@ function NewInvoiceForm() {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-4 text-[11px] pt-2 border-t border-neutral-200/60 text-neutral-600 font-light">
-                          {mode === "gst" && res && (
-                            <>
-                              <span>
-                                HSN:{" "}
-                                <strong className="font-mono text-neutral-800 font-normal">
-                                  {line.hsn || "—"}
-                                </strong>
-                              </span>
-                              <span>
-                                Taxable:{" "}
-                                <strong className="font-normal text-neutral-800">
-                                  {formatINR(res.lineSubtotal)}
-                                </strong>
-                              </span>
-                              {!isInterState ? (
-                                <>
+                        <div className="pt-2 border-t border-neutral-200/60">
+                          <LineStockSourceSelector
+                            variant={lineVariant}
+                            allVariants={variants}
+                            customerCategory={activeCategory}
+                            takePackaging={takePackaging}
+                            quantity={line.quantity}
+                            stockSource={line.stock_source}
+                            costPrice={line.cost_price}
+                            unitPrice={line.unit_price}
+                            onChangeSource={(nextSource) =>
+                              handleLineStockSourceChange(idx, nextSource)
+                            }
+                            extraMeta={
+                              mode === "gst" && res ? (
+                                <span className="text-[11px] text-neutral-600 font-light flex flex-wrap items-center gap-3">
                                   <span>
-                                    CGST ({res.cgstRate}%):{" "}
-                                    <strong className="font-normal text-neutral-800">
-                                      {formatINR(res.cgstAmount)}
+                                    HSN:{" "}
+                                    <strong className="font-mono text-neutral-800 font-normal">
+                                      {line.hsn || "—"}
                                     </strong>
                                   </span>
                                   <span>
-                                    SGST ({res.sgstRate}%):{" "}
+                                    Taxable:{" "}
                                     <strong className="font-normal text-neutral-800">
-                                      {formatINR(res.sgstAmount)}
+                                      {formatINR(res.lineSubtotal)}
                                     </strong>
                                   </span>
-                                </>
-                              ) : (
-                                <span>
-                                  IGST ({res.igstRate}%):{" "}
-                                  <strong className="font-normal text-neutral-800">
-                                    {formatINR(res.igstAmount)}
-                                  </strong>
+                                  {!isInterState ? (
+                                    <>
+                                      <span>
+                                        CGST ({res.cgstRate}%):{" "}
+                                        <strong className="font-normal text-neutral-800">
+                                          {formatINR(res.cgstAmount)}
+                                        </strong>
+                                      </span>
+                                      <span>
+                                        SGST ({res.sgstRate}%):{" "}
+                                        <strong className="font-normal text-neutral-800">
+                                          {formatINR(res.sgstAmount)}
+                                        </strong>
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span>
+                                      IGST ({res.igstRate}%):{" "}
+                                      <strong className="font-normal text-neutral-800">
+                                        {formatINR(res.igstAmount)}
+                                      </strong>
+                                    </span>
+                                  )}
                                 </span>
-                              )}
-                            </>
-                          )}
-                          <span
-                            className={`ml-auto text-[10px] font-medium ${hasStock ? "text-emerald-700" : "text-amber-700"
-                              }`}
-                          >
-                            {hasStock ? "✓" : "!"} {line.stock_on_hand}{" "}
-                            {line.is_combo ? "buildable from combo items" : "in FEFO batches"}
-                          </span>
+                              ) : undefined
+                            }
+                          />
                         </div>
                       </div>
                     );
@@ -990,8 +1202,8 @@ function NewInvoiceForm() {
                         </div>
                         <p className="text-[11px] font-light text-neutral-500 mt-0.5">
                           {takePackaging
-                            ? "Enter one-time packaging cost added once for the whole bill."
-                            : "No packaging taken — uses category list prices directly."}
+                            ? "Enter manual packaging cost, or tick any line's ready-made stock box above if pre-packed."
+                            : "No packaging taken — draws loose from Bulk Tank & keeps ready-made packs intact."}
                         </p>
                       </div>
 
@@ -999,10 +1211,7 @@ function NewInvoiceForm() {
                         <div className="flex items-center gap-1 p-1 bg-neutral-100/90 rounded-full border border-black/5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setTakePackaging(false);
-                              setPackagingChargeInput("");
-                            }}
+                            onClick={() => handleToggleGeneralPackaging(false)}
                             className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
                               !takePackaging
                                 ? "bg-black text-white font-medium"
@@ -1013,7 +1222,7 @@ function NewInvoiceForm() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setTakePackaging(true)}
+                            onClick={() => handleToggleGeneralPackaging(true)}
                             className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
                               takePackaging
                                 ? "bg-black text-[#D7FF00] font-medium"

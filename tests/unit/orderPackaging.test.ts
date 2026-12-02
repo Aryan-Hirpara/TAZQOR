@@ -4,8 +4,11 @@ import {
   applyPackagingChargeToInvoiceTotals,
   computeGeneralPackagingCharge,
   computeOrderTotalWithPackaging,
+  formatDocumentNotes,
   formatNotesWithPackaging,
+  parseOrderDocumentMetadata,
   parsePackagingChargeAndNotes,
+  resolveLineStockSource,
 } from "@/lib/orders/order-packaging";
 
 describe("order-level general packaging for Retailer and Reseller", () => {
@@ -106,5 +109,41 @@ describe("order-level general packaging for Retailer and Reseller", () => {
     expect(gstWithPkg.taxTotal).toBe(51.66);
     expect(gstWithPkg.roundOff).toBe(0.34);
     expect(gstWithPkg.grandTotal).toBe(379);
+  });
+
+  it("encodes and parses line-item stock source overrides alongside packaging charge without leaking raw headers", () => {
+    const encoded = formatDocumentNotes({
+      packagingCharge: 25,
+      stockSources: { "oi-1": "bulk", "oi-2": "ready_made", "#0:v1": "bulk" },
+      rawNotes: "Deliver at back gate",
+    });
+    expect(encoded).toContain("[Packaging: 25.00]");
+    expect(encoded).toContain("[StockSource:");
+
+    const parsedMeta = parseOrderDocumentMetadata(encoded);
+    expect(parsedMeta.packagingCharge).toBe(25);
+    expect(parsedMeta.stockSources).toEqual({
+      "oi-1": "bulk",
+      "oi-2": "ready_made",
+      "#0:v1": "bulk",
+    });
+    expect(parsedMeta.cleanNotes).toBe("Deliver at back gate");
+
+    expect(parsePackagingChargeAndNotes(encoded)).toEqual({
+      packagingCharge: 25,
+      cleanNotes: "Deliver at back gate",
+    });
+
+    expect(resolveLineStockSource(parsedMeta.stockSources, "oi-1", 0, "v1")).toBe("bulk");
+    expect(resolveLineStockSource(parsedMeta.stockSources, "oi-2", 1, "v2")).toBe("ready_made");
+    expect(resolveLineStockSource(parsedMeta.stockSources, "oi-999", 0, "v1")).toBe("bulk");
+    expect(resolveLineStockSource(parsedMeta.stockSources, "oi-999", 5, "v9")).toBe("auto");
+
+    // formatNotesWithPackaging preserves existing stockSources when updating charge
+    const reWrapped = formatNotesWithPackaging(40, encoded);
+    const reparsed = parseOrderDocumentMetadata(reWrapped);
+    expect(reparsed.packagingCharge).toBe(40);
+    expect(reparsed.stockSources["oi-1"]).toBe("bulk");
+    expect(reparsed.cleanNotes).toBe("Deliver at back gate");
   });
 });

@@ -29,6 +29,12 @@ import {
   Product,
   ProductVariant,
 } from "@/lib/services/products";
+import {
+  isBulkLiquidVariant,
+  isInternalStockVariant,
+  isPhysicalReadyVariant,
+  parsePackLiters,
+} from "@/lib/products/variant-category";
 import { createClient } from "@/lib/supabase/client";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
@@ -58,18 +64,129 @@ function PackagingBadge({ type }: { type?: "pouch" | "bottle" | null }) {
   return null;
 }
 
-function getTierPriceBadges(v: ProductVariant): Array<{ key: string; label: string; price: number }> {
+function getTierPriceBadges(
+  v: ProductVariant,
+  options?: { excludeLooseIfBulkPouch?: boolean }
+): Array<{ key: string; label: string; price: number }> {
   const badges: Array<{ key: string; label: string; price: number }> = [];
   if (v.wholesale_price !== undefined) {
     badges.push({ key: "ws", label: "WS", price: v.wholesale_price });
   }
-  if (v.retail_price !== undefined) {
-    badges.push({ key: "ret", label: "RET", price: v.retail_price });
-  }
-  if (v.reseller_price !== undefined) {
-    badges.push({ key: "rsl", label: "RSL", price: v.reseller_price });
+  const hasSeparateLooseCost =
+    options?.excludeLooseIfBulkPouch &&
+    v.packaging_type === "pouch" &&
+    v.wholesale_price !== undefined &&
+    ((v.retail_cost !== undefined && Math.abs(v.retail_cost - v.cost_price) >= 0.01) ||
+      (v.reseller_cost !== undefined && Math.abs(v.reseller_cost - v.cost_price) >= 0.01));
+
+  if (!hasSeparateLooseCost) {
+    if (v.retail_price !== undefined) {
+      badges.push({ key: "ret", label: "RET", price: v.retail_price });
+    }
+    if (v.reseller_price !== undefined) {
+      badges.push({ key: "rsl", label: "RSL", price: v.reseller_price });
+    }
   }
   return badges;
+}
+
+interface CatalogRateEntry {
+  variant: ProductVariant;
+  label: string;
+  costPrice: number;
+  badges: Array<{ key: string; label: string; price: number }>;
+  sortLiters: number;
+}
+
+function splitProductVariantsForCatalog(product: Product): {
+  physicalVariants: ProductVariant[];
+  categoryRateEntries: CatalogRateEntry[];
+  totalPhysicalUnits: number;
+} {
+  const physicalVariants: ProductVariant[] = [];
+  const categoryRateEntries: CatalogRateEntry[] = [];
+  let totalPhysicalUnits = 0;
+
+  for (const v of product.variants) {
+    if (isInternalStockVariant(v) || isBulkLiquidVariant(v)) continue;
+
+    const sortLiters =
+      parsePackLiters(v.pack_size || v.name, { isCombo: v.is_combo }) ?? Number.MAX_SAFE_INTEGER;
+
+    if (isPhysicalReadyVariant(v)) {
+      physicalVariants.push(v);
+      totalPhysicalUnits += Number(v.current_stock) || 0;
+
+      // If this physical pouch also carries separate non-packaging (bulk) Retailer/Reseller pricing,
+      // mirror those loose rates cleanly into the Customer Category Price List using loose liquid cost.
+      const looseBadges: Array<{ key: string; label: string; price: number }> = [];
+      let looseCost: number | undefined;
+      if (
+        v.packaging_type === "pouch" &&
+        v.wholesale_price !== undefined &&
+        ((v.retail_price !== undefined &&
+          v.retail_cost !== undefined &&
+          Math.abs(v.retail_cost - v.cost_price) >= 0.01) ||
+          (v.reseller_price !== undefined &&
+            v.reseller_cost !== undefined &&
+            Math.abs(v.reseller_cost - v.cost_price) >= 0.01))
+      ) {
+        if (v.retail_price !== undefined && v.retail_cost !== undefined) {
+          looseBadges.push({ key: "ret", label: "RET", price: v.retail_price });
+          looseCost = looseCost ?? v.retail_cost;
+        }
+        if (v.reseller_price !== undefined && v.reseller_cost !== undefined) {
+          looseBadges.push({ key: "rsl", label: "RSL", price: v.reseller_price });
+          looseCost = looseCost ?? v.reseller_cost;
+        }
+        if (looseBadges.length > 0 && looseCost !== undefined) {
+          categoryRateEntries.push({
+            variant: v,
+            label: v.pack_size || v.name,
+            costPrice: looseCost,
+            badges: looseBadges,
+            sortLiters,
+          });
+        }
+      }
+      continue;
+    }
+
+    // Pure Section 2 category price-tier row (no ready-made pouch stock or batches)
+    const rateBadges = getTierPriceBadges(v);
+    const rateCost = v.retail_cost ?? v.reseller_cost ?? v.wholesale_cost ?? v.cost_price;
+    categoryRateEntries.push({
+      variant: v,
+      label: v.pack_size || v.name,
+      costPrice: Number(rateCost) || 0,
+      badges:
+        rateBadges.length > 0
+          ? rateBadges
+          : [{ key: "base", label: "Rate", price: v.selling_price }],
+      sortLiters,
+    });
+  }
+
+  physicalVariants.sort((a, b) => {
+    const la = parsePackLiters(a.pack_size || a.name, { isCombo: a.is_combo }) ?? Number.MAX_SAFE_INTEGER;
+    const lb = parsePackLiters(b.pack_size || b.name, { isCombo: b.is_combo }) ?? Number.MAX_SAFE_INTEGER;
+    return la - lb;
+  });
+  categoryRateEntries.sort((a, b) => a.sortLiters - b.sortLiters);
+
+  return { physicalVariants, categoryRateEntries, totalPhysicalUnits };
+}
+
+function getPhysicalPrimarySellingPrice(v: ProductVariant): number {
+  if (
+    v.packaging_type === "pouch" &&
+    v.wholesale_price !== undefined &&
+    ((v.retail_cost !== undefined && Math.abs(v.retail_cost - v.cost_price) >= 0.01) ||
+      (v.reseller_cost !== undefined && Math.abs(v.reseller_cost - v.cost_price) >= 0.01))
+  ) {
+    return v.wholesale_price;
+  }
+  return v.selling_price;
 }
 
 function shouldShowVariantNote(v: ProductVariant): boolean {
@@ -202,7 +319,10 @@ export default function ProductsPage() {
     await load();
   };
 
-  const totalVariantsCount = products.reduce((acc, p) => acc + p.variants.length, 0);
+  const totalVariantsCount = products.reduce(
+    (acc, p) => acc + splitProductVariantsForCatalog(p).physicalVariants.length,
+    0
+  );
 
   return (
     <div className="min-h-screen pb-12">
@@ -309,7 +429,10 @@ export default function ProductsPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            {products.map((product) => (
+            {products.map((product) => {
+              const { physicalVariants, categoryRateEntries, totalPhysicalUnits } =
+                splitProductVariantsForCatalog(product);
+              return (
               <div
                 key={product.id}
                 className="bg-white/55 backdrop-blur-xl rounded-[28px] p-6 border border-white/65 shadow-sm space-y-4"
@@ -329,30 +452,20 @@ export default function ProductsPage() {
                           HSN: {product.hsn}
                         </span>
                       )}
-                      {(() => {
-                        const totalStock = product.variants.reduce(
-                          (sum, v) => sum + (v.current_stock || 0),
-                          0
-                        );
-                        return (
-                          <>
-                            <span
-                              className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
-                                totalStock <= 0
-                                  ? "bg-rose-50 text-rose-700 border-rose-200/70"
-                                  : "bg-emerald-50 text-emerald-700 border-emerald-200/70"
-                              }`}
-                            >
-                              Total Stock: {totalStock} Units
-                            </span>
-                            {(product.bulk_liquid_liters || 0) > 0 && (
-                              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-amber-50 text-amber-800 border-amber-200/70">
-                                Bulk Tank: {product.bulk_liquid_liters} L
-                              </span>
-                            )}
-                          </>
-                        );
-                      })()}
+                      <span
+                        className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                          totalPhysicalUnits <= 0
+                            ? "bg-rose-50 text-rose-700 border-rose-200/70"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200/70"
+                        }`}
+                      >
+                        Total Stock: {totalPhysicalUnits} Units
+                      </span>
+                      {(product.bulk_liquid_liters || 0) > 0 && (
+                        <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-amber-50 text-amber-800 border-amber-200/70">
+                          Bulk Tank: {product.bulk_liquid_liters} L
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-base font-normal text-neutral-900 mt-1 break-words">
                       {product.name}
@@ -401,20 +514,23 @@ export default function ProductsPage() {
                   </div>
                 </div>
 
-                {/* Variants & Pack Sizes — Mobile Cards */}
+                {/* Ready-Made Physical Variants — Mobile Cards */}
                 <div className="md:hidden space-y-2.5">
-                  {product.variants.length === 0 ? (
+                  {physicalVariants.length === 0 ? (
                     <div className="py-4 px-4 text-center text-xs text-neutral-500 bg-white/40 rounded-2xl">
-                      No pack size variants left on this product.
+                      No ready-made pre-packed pouches or bottles on hand.
                     </div>
                   ) : (
-                    product.variants.map((v) => {
-                      const marginAmount = v.selling_price - v.cost_price;
+                    physicalVariants.map((v) => {
+                      const primarySelling = getPhysicalPrimarySellingPrice(v);
+                      const marginAmount = primarySelling - v.cost_price;
                       const marginPct =
-                        v.selling_price > 0
-                          ? Math.round((marginAmount / v.selling_price) * 100)
+                        primarySelling > 0
+                          ? Math.round((marginAmount / primarySelling) * 100)
                           : 0;
-                      const tierBadges = getTierPriceBadges(v);
+                      const tierBadges = getTierPriceBadges(v, {
+                        excludeLooseIfBulkPouch: true,
+                      });
 
                       return (
                         <div
@@ -462,7 +578,7 @@ export default function ProductsPage() {
                             <div className="bg-white/50 rounded-xl px-2.5 py-1.5">
                               <span className="text-[10px] text-neutral-500 block">Cost / Sell</span>
                               <span className="font-medium text-neutral-900">
-                                {formatINR(v.cost_price)} → {formatINR(v.selling_price)}
+                                {formatINR(v.cost_price)} → {formatINR(primarySelling)}
                               </span>
                             </div>
                             <div className="bg-white/50 rounded-xl px-2.5 py-1.5">
@@ -527,7 +643,7 @@ export default function ProductsPage() {
                   )}
                 </div>
 
-                {/* Variants & Pack Sizes Table — Desktop */}
+                {/* Ready-Made Physical Variants Table — Desktop */}
                 <div className="hidden md:block table-wrapper">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-white/40 text-neutral-500 font-normal rounded-xl border-b border-white/50">
@@ -543,20 +659,23 @@ export default function ProductsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/40">
-                      {product.variants.length === 0 ? (
+                      {physicalVariants.length === 0 ? (
                         <tr>
                           <td colSpan={8} className="py-4 px-4 text-center text-xs text-neutral-500">
-                            No pack size variants left on this product.
+                            No ready-made pre-packed pouches or bottles on hand.
                           </td>
                         </tr>
                       ) : (
-                        product.variants.map((v) => {
-                          const marginAmount = v.selling_price - v.cost_price;
+                        physicalVariants.map((v) => {
+                          const primarySelling = getPhysicalPrimarySellingPrice(v);
+                          const marginAmount = primarySelling - v.cost_price;
                           const marginPct =
-                            v.selling_price > 0
-                              ? Math.round((marginAmount / v.selling_price) * 100)
+                            primarySelling > 0
+                              ? Math.round((marginAmount / primarySelling) * 100)
                               : 0;
-                          const tierBadges = getTierPriceBadges(v);
+                          const tierBadges = getTierPriceBadges(v, {
+                            excludeLooseIfBulkPouch: true,
+                          });
 
                           return (
                             <tr key={v.id} className="hover:bg-white/40 transition-colors">
@@ -577,15 +696,9 @@ export default function ProductsPage() {
                               </td>
                               <td className="py-3 px-4 text-right text-neutral-600 font-light">
                                 <div>{formatINR(v.cost_price)}</div>
-                                {v.wholesale_cost !== undefined &&
-                                  Math.abs(v.wholesale_cost - v.cost_price) >= 0.01 && (
-                                    <div className="text-[10px] text-neutral-400">
-                                      WS {formatINR(v.wholesale_cost)}
-                                    </div>
-                                  )}
                               </td>
                               <td className="py-3 px-4 text-right font-medium text-neutral-900">
-                                <div>{formatINR(v.selling_price)}</div>
+                                <div>{formatINR(primarySelling)}</div>
                                 {tierBadges.length > 0 && (
                                   <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1">
                                     {tierBadges.map((t) => (
@@ -681,8 +794,65 @@ export default function ProductsPage() {
                     </tbody>
                   </table>
                 </div>
+
+                {/* Section 2 Category Rate List (Bulk / On-Demand sizes without ready-made packs) */}
+                {categoryRateEntries.length > 0 && (
+                  <div className="rounded-2xl bg-white/45 border border-white/80 p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-medium text-neutral-800">
+                          Customer Category Rate List (Filled from Bulk Tank)
+                        </h4>
+                        <p className="text-[11px] font-light text-neutral-500">
+                          On-demand category prices without pre-packed pouch stock — billed &amp; deducted from Bulk Chemical Liquid.
+                        </p>
+                      </div>
+                      <Link
+                        href={`/products/${product.id}/edit`}
+                        className="text-[11px] font-medium text-neutral-700 hover:text-black underline underline-offset-2 shrink-0"
+                      >
+                        Edit category rates
+                      </Link>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {categoryRateEntries.map((entry, idx) => (
+                        <div
+                          key={`${entry.variant.id}-${idx}`}
+                          className="rounded-xl bg-white/75 border border-black/5 px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-medium text-neutral-900">
+                                {entry.label}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-medium bg-amber-50 text-amber-800 border border-amber-200/70 whitespace-nowrap">
+                                From Bulk
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-light text-neutral-500 block">
+                              Base Cost: {formatINR(entry.costPrice)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-end gap-1">
+                            {entry.badges.map((t) => (
+                              <span
+                                key={t.key}
+                                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/[0.06] text-neutral-800 whitespace-nowrap"
+                              >
+                                <span className="text-neutral-500">{t.label}</span>
+                                <span>{formatINR(t.price)}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

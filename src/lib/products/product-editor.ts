@@ -243,7 +243,7 @@ export function hydrateProductFormState(
     const defaultPackagingType: PrePackedPackagingType =
       resolvedPkg ?? (hintLower.includes("laundry") ? "pouch" : "bottle");
 
-    if (stock > 0 || isInternalStk) {
+    if (stock > 0 || isInternalStk || tierEntry?.is_pre_packed) {
       prePackedPackages.push({
         id: `pp-existing-${v.id}`,
         variantId: v.id,
@@ -508,7 +508,7 @@ export function buildStandardProductPayload(input: {
 
   const claimStockForPhysicalGroup = (
     group: PhysicalVariantGroup
-  ): { openingStock: number; claimedCost?: number; claimedVariantId?: string } => {
+  ): { openingStock: number; claimedCost?: number; claimedVariantId?: string; isPrePacked: boolean } => {
     const allTierVariantIds = Object.values(group.tiers)
       .map((t) => t?.variantId)
       .filter((id): id is string => Boolean(id));
@@ -525,6 +525,7 @@ export function buildStandardProductPayload(input: {
           openingStock: Math.max(0, Number(pp.quantity) || 0),
           claimedCost: pp.cost_price !== "" ? Number(pp.cost_price) || 0 : undefined,
           claimedVariantId: pp.variantId,
+          isPrePacked: true,
         };
       }
     }
@@ -545,6 +546,7 @@ export function buildStandardProductPayload(input: {
         openingStock: Math.max(0, Number(pp.quantity) || 0),
         claimedCost: pp.cost_price !== "" ? Number(pp.cost_price) || 0 : undefined,
         claimedVariantId: pp.variantId,
+        isPrePacked: true,
       };
     }
 
@@ -561,10 +563,11 @@ export function buildStandardProductPayload(input: {
         openingStock: Math.max(0, Number(pp.quantity) || 0),
         claimedCost: pp.cost_price !== "" ? Number(pp.cost_price) || 0 : undefined,
         claimedVariantId: pp.variantId,
+        isPrePacked: true,
       };
     }
 
-    return { openingStock: 0 };
+    return { openingStock: 0, isPrePacked: false };
   };
 
   // 2. Unified Physical Product Variants (1 SKU per Capacity + Pouch/Bottle)
@@ -577,7 +580,7 @@ export function buildStandardProductPayload(input: {
     const retRow = group.tiers.retailer;
     const rslRow = group.tiers.reseller;
 
-    const { openingStock, claimedCost } = claimStockForPhysicalGroup(group);
+    const { openingStock, claimedCost, isPrePacked } = claimStockForPhysicalGroup(group);
 
     let sku = (
       group.variantId && group.sku
@@ -627,6 +630,7 @@ export function buildStandardProductPayload(input: {
 
     const tierItem: TierPriceItem = {
       packaging_type: pkgType,
+      ...(isPrePacked ? { is_pre_packed: true } : {}),
       ...(wsSell !== undefined ? { wholesale_price: wsSell } : {}),
       ...(wsCost !== undefined ? { wholesale_cost: wsCost } : {}),
       ...(retSell !== undefined ? { retail_price: retSell } : {}),

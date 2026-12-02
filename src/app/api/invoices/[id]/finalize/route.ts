@@ -7,9 +7,15 @@ import {
 } from "@/lib/products/combo-pack";
 import {
   type AllocationBatchPoolItem,
-  type AllocationVariantMeta,
+  type AllocationDbVariantRow,
   allocateOrderDeliveryStock,
+  attachStockSourcePreferences,
+  buildAllocationMetaMaps,
 } from "@/lib/orders/order-stock-allocation";
+import {
+  parseOrderDocumentMetadata,
+  resolveLineStockSource,
+} from "@/lib/orders/order-packaging";
 import {
   getTodayIsoDate,
   ParsedInvoicePayment,
@@ -371,6 +377,7 @@ export async function POST(
     const variantIds = Array.from(
       new Set(lineItems.map((it: any) => it.product_variant_id as string))
     );
+    const { stockSources } = parseOrderDocumentMetadata((invoice as any).notes);
 
     const [{ data: variantsMeta }, comboTableRes] = await Promise.all([
       variantIds.length > 0
@@ -409,11 +416,57 @@ export async function POST(
       }
     }
 
-    // If no combo packs exist on this invoice, delegate directly to the atomic Postgres RPC.
+    const baseDeductions = expandComboStockDeductions(
+      lineItems.map((it: any) => ({
+        itemId: it.id,
+        variantId: it.product_variant_id,
+        quantity: Number(it.quantity) || 0,
+      })),
+      recipeByVariantId
+    );
+    const deductions = attachStockSourcePreferences(
+      baseDeductions,
+      lineItems,
+      stockSources
+    );
+    const targetVariantIds = Array.from(
+      new Set(deductions.map((d) => d.targetVariantId))
+    );
+
+    const { data: targetVarRows } =
+      targetVariantIds.length > 0
+        ? await auth.db
+            .from("product_variants")
+            .select("id, product_id, sku, name, pack_size, products(name, image_url)")
+            .in("id", targetVariantIds)
+        : { data: [] as any[] };
+
+    const productIds = Array.from(
+      new Set(((targetVarRows || []) as any[]).map((r) => r.product_id).filter(Boolean))
+    );
+
+    const { data: siblingVarRows } =
+      productIds.length > 0
+        ? await auth.db
+            .from("product_variants")
+            .select("id, product_id, sku, name, pack_size, products(name, image_url)")
+            .eq("business_id", businessId)
+            .in("product_id", productIds)
+        : { data: targetVarRows || [] };
+
     const hasAnyCombo = lineItems.some((it: any) =>
       recipeByVariantId.has(it.product_variant_id)
     );
-    if (!hasAnyCombo) {
+    const hasExplicitStockSource = lineItems.some((it: any, idx: number) => {
+      const src = resolveLineStockSource(stockSources, it.id, idx, it.product_variant_id);
+      return src === "ready_made" || src === "bulk";
+    });
+    const hasSharedOrBulkVariants =
+      (siblingVarRows || []).length > targetVariantIds.length;
+
+    // Delegate simple single-variant invoices without custom sources/pools to Postgres finalize_invoice RPC;
+    // route combos, multi-variant / bulk tank products, and explicit stock-source lines through our shared allocator.
+    if (!hasAnyCombo && !hasExplicitStockSource && !hasSharedOrBulkVariants) {
       const { data: rpcRes, error: rpcErr } = await auth.db.rpc("finalize_invoice", {
         p_invoice_id: invoiceId,
         p_idempotency_key: idempotencyKey || undefined,
@@ -430,7 +483,7 @@ export async function POST(
       );
     }
 
-    // Combo pack path: check GST settings if mode === 'gst'
+    // Combo / Bulk / Multi-pool path: check GST settings if mode === 'gst'
     if (invoice.mode === "gst") {
       const { data: settings } = await auth.db
         .from("business_settings")
@@ -455,55 +508,11 @@ export async function POST(
       }
     }
 
-    const deductions = expandComboStockDeductions(
-      lineItems.map((it: any) => ({
-        itemId: it.id,
-        variantId: it.product_variant_id,
-        quantity: Number(it.quantity) || 0,
-      })),
-      recipeByVariantId
-    );
-
-    const targetVariantIds = Array.from(
-      new Set(deductions.map((d) => d.targetVariantId))
-    );
-
     if (targetVariantIds.length > 0) {
-      const { data: targetVarRows } = await auth.db
-        .from("product_variants")
-        .select("id, product_id, sku, name, pack_size, products(name)")
-        .in("id", targetVariantIds);
-
-      const productIds = Array.from(
-        new Set(((targetVarRows || []) as any[]).map((r) => r.product_id).filter(Boolean))
+      const { variantMetaById, variantsByProductId } = buildAllocationMetaMaps(
+        (siblingVarRows || []) as AllocationDbVariantRow[],
+        recipeByVariantId
       );
-
-      const { data: siblingVarRows } =
-        productIds.length > 0
-          ? await auth.db
-              .from("product_variants")
-              .select("id, product_id, sku, name, pack_size, products(name)")
-              .eq("business_id", businessId)
-              .in("product_id", productIds)
-          : { data: targetVarRows || [] };
-
-      const variantMetaById = new Map<string, AllocationVariantMeta>();
-      const variantsByProductId = new Map<string, AllocationVariantMeta[]>();
-      for (const r of (siblingVarRows || []) as any[]) {
-        const meta: AllocationVariantMeta = {
-          id: r.id,
-          product_id: r.product_id,
-          sku: r.sku || "",
-          name: r.name || "",
-          pack_size: r.pack_size || "",
-          product_name: r.products?.name || "Product",
-          is_combo: recipeByVariantId.has(r.id),
-        };
-        variantMetaById.set(r.id, meta);
-        const list = variantsByProductId.get(r.product_id) || [];
-        list.push(meta);
-        variantsByProductId.set(r.product_id, list);
-      }
 
       const poolVariantIds = Array.from(
         new Set([...targetVariantIds, ...Array.from(variantMetaById.keys())])

@@ -24,7 +24,11 @@ import {
   getCustomerSecondaryLine,
   parseCustomerTypeAndNotes,
 } from "@/lib/customers/customer-category";
-import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
+import {
+  computeOrderTotalWithPackaging,
+  parseOrderDocumentMetadata,
+  resolveLineStockSource,
+} from "@/lib/orders/order-packaging";
 
 const ORDER_STATUSES = [
   { value: "draft", label: "Draft" },
@@ -198,6 +202,7 @@ export default function OrderDetailClient({ id }: { id: string }) {
     totalAmount,
     cleanNotes,
   } = computeOrderTotalWithPackaging(items, order.notes);
+  const { stockSources } = parseOrderDocumentMetadata(order.notes);
   const cust = order.customers || {};
 
   return (
@@ -371,15 +376,33 @@ export default function OrderDetailClient({ id }: { id: string }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/50">
-                {items.map((it: any) => {
+                {items.map((it: any, idx: number) => {
                   const prodName = it.product_variants?.products?.name || "Product";
                   const pack = it.product_variants?.pack_size || it.product_variants?.name || "Standard";
                   const qty = Number(it.quantity) || 0;
                   const price = Number(it.unit_price) || 0;
+                  const src = resolveLineStockSource(
+                    stockSources,
+                    it.id,
+                    idx,
+                    it.product_variant_id
+                  );
                   return (
                     <tr key={it.id}>
                       <td className="py-3.5 px-6">
-                        <div className="font-medium text-neutral-900">{prodName}</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-neutral-900">{prodName}</span>
+                          {src === "ready_made" && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                              Ready-Made Stock
+                            </span>
+                          )}
+                          {src === "bulk" && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200/70">
+                              From Bulk Tank
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] font-light text-neutral-500">
                           {pack} {it.product_variants?.sku ? `• ${it.product_variants.sku}` : ""}
                         </div>

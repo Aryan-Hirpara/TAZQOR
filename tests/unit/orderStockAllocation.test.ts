@@ -3,6 +3,7 @@ import {
   type AllocationBatchPoolItem,
   type AllocationVariantMeta,
   allocateOrderDeliveryStock,
+  attachStockSourcePreferences,
 } from "@/lib/orders/order-stock-allocation";
 
 describe("order delivery stock allocation", () => {
@@ -176,5 +177,132 @@ describe("order delivery stock allocation", () => {
     });
 
     expect(result.ok).toBe(false);
+  });
+
+  it("honors explicit bulk vs ready_made stock sources on mixed ready-pouch and bulk-liquid products", () => {
+    const ll1L: AllocationVariantMeta = {
+      id: "ll-1l",
+      product_id: "prod-ll",
+      sku: "TQR-LL-1L-PCH",
+      name: "1L (Pouch)",
+      pack_size: "1L",
+      product_name: "Laundry Liquid",
+      packaging_type: "pouch",
+    };
+    const llBulk: AllocationVariantMeta = {
+      id: "ll-bulk",
+      product_id: "prod-ll",
+      sku: "TQR-LL-BULK-LOOSE",
+      name: "Loose Refill (Bulk Liquid)",
+      pack_size: "Loose Refill (L)",
+      product_name: "Laundry Liquid",
+    };
+
+    const variantMetaById = new Map([ll1L, llBulk].map((v) => [v.id, v]));
+    const variantsByProductId = new Map([["prod-ll", [ll1L, llBulk]]]);
+
+    // Case 1: Custom manual packaging ("bulk") deducts ONLY from Bulk Tank even when 6 ready pouches exist
+    const bulkOnlyRes = allocateOrderDeliveryStock({
+      deductions: [
+        {
+          invoiceItemId: "oi-bulk",
+          targetVariantId: "ll-1l",
+          quantity: 2,
+          isComboComponent: false,
+          preferredSource: "bulk",
+        },
+      ],
+      variantMetaById,
+      variantsByProductId,
+      batchesByVariant: new Map([
+        ["ll-1l", [{ batch_id: "b-1l", product_variant_id: "ll-1l", remaining: 6 }]],
+        ["ll-bulk", [{ batch_id: "b-bulk", product_variant_id: "ll-bulk", remaining: 10 }]],
+      ]),
+    });
+    expect(bulkOnlyRes.ok).toBe(true);
+    if (bulkOnlyRes.ok) {
+      expect(bulkOnlyRes.movements).toEqual([
+        {
+          invoiceItemId: "oi-bulk",
+          targetVariantId: "ll-1l",
+          actualVariantId: "ll-bulk",
+          batchId: "b-bulk",
+          quantity: 2,
+          isComboComponent: false,
+          sourceKind: "bulk_liquid",
+        },
+      ]);
+    }
+
+    // Case 2: Checked "ready_made" deducts ONLY from ready-made 1L pouch batch, leaving Bulk Tank untouched
+    const readyOnlyRes = allocateOrderDeliveryStock({
+      deductions: [
+        {
+          invoiceItemId: "oi-ready",
+          targetVariantId: "ll-1l",
+          quantity: 3,
+          isComboComponent: false,
+          preferredSource: "ready_made",
+        },
+      ],
+      variantMetaById,
+      variantsByProductId,
+      batchesByVariant: new Map([
+        ["ll-1l", [{ batch_id: "b-1l", product_variant_id: "ll-1l", remaining: 6 }]],
+        ["ll-bulk", [{ batch_id: "b-bulk", product_variant_id: "ll-bulk", remaining: 10 }]],
+      ]),
+    });
+    expect(readyOnlyRes.ok).toBe(true);
+    if (readyOnlyRes.ok) {
+      expect(readyOnlyRes.movements).toEqual([
+        {
+          invoiceItemId: "oi-ready",
+          targetVariantId: "ll-1l",
+          actualVariantId: "ll-1l",
+          batchId: "b-1l",
+          quantity: 3,
+          isComboComponent: false,
+          sourceKind: "direct",
+        },
+      ]);
+    }
+
+    // Case 3: "ready_made" fails clearly when requesting 8 ready-made pouches while only 6 exist (does not secretly eat Bulk Tank)
+    const shortReadyRes = allocateOrderDeliveryStock({
+      deductions: [
+        {
+          invoiceItemId: "oi-ready-short",
+          targetVariantId: "ll-1l",
+          quantity: 8,
+          isComboComponent: false,
+          preferredSource: "ready_made",
+        },
+      ],
+      variantMetaById,
+      variantsByProductId,
+      batchesByVariant: new Map([
+        ["ll-1l", [{ batch_id: "b-1l", product_variant_id: "ll-1l", remaining: 6 }]],
+        ["ll-bulk", [{ batch_id: "b-bulk", product_variant_id: "ll-bulk", remaining: 50 }]],
+      ]),
+    });
+    expect(shortReadyRes.ok).toBe(false);
+    if (!shortReadyRes.ok) {
+      expect(shortReadyRes.error).toContain("Insufficient ready-made stock");
+    }
+
+    // Case 4: attachStockSourcePreferences preserves combo components as undefined/auto
+    const attached = attachStockSourcePreferences(
+      [
+        { invoiceItemId: "oi-1", targetVariantId: "ll-1l", quantity: 1, isComboComponent: false },
+        { invoiceItemId: "oi-2", targetVariantId: "ll-1l", quantity: 1, isComboComponent: true },
+      ],
+      [
+        { id: "oi-1", product_variant_id: "ll-1l" },
+        { id: "oi-2", product_variant_id: "cmb-1" },
+      ],
+      { "oi-1": "bulk", "oi-2": "ready_made" }
+    );
+    expect(attached[0].preferredSource).toBe("bulk");
+    expect(attached[1].preferredSource).toBeUndefined();
   });
 });

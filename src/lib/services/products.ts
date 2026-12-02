@@ -10,7 +10,10 @@ import {
   resolveTierPriceItem,
   type PrePackedPackagingType,
 } from "@/lib/products/tier-pricing";
-import { resolveVariantPackagingType } from "@/lib/products/variant-category";
+import {
+  isBulkLiquidVariant,
+  resolveVariantPackagingType,
+} from "@/lib/products/variant-category";
 import {
   mapProductRecordToEditorSource,
   type ProductEditorSourceProduct,
@@ -38,6 +41,8 @@ export interface ProductVariant {
   is_combo?: boolean;
   combo_items?: ComboRecipeItem[];
   packaging_type?: PrePackedPackagingType | null;
+  is_pre_packed?: boolean;
+  has_batches?: boolean;
 }
 
 export interface Product {
@@ -60,7 +65,7 @@ export async function getProducts(query?: { search?: string; categoryId?: string
   try {
     const supabase = createClient();
 
-    const [{ data: dbProducts, error }, { data: stockData }] = await Promise.all([
+    const [{ data: dbProducts, error }, { data: stockData }, { data: batchData }] = await Promise.all([
       supabase
         .from("products")
         .select("*, categories(name), product_variants(*, tax_rates(rate))")
@@ -69,6 +74,9 @@ export async function getProducts(query?: { search?: string; categoryId?: string
       supabase
         .from("v_stock_summary")
         .select("product_variant_id, total_quantity_on_hand, stock_status"),
+      supabase
+        .from("batches")
+        .select("product_variant_id"),
     ]);
 
     if (!error && dbProducts && dbProducts.length > 0) {
@@ -81,6 +89,9 @@ export async function getProducts(query?: { search?: string; categoryId?: string
           Number(s.total_quantity_on_hand) || 0
         );
       }
+      const batchVariantIds = new Set<string>(
+        (batchData || []).map((b: any) => String(b.product_variant_id || "")).filter(Boolean)
+      );
 
       let list: Product[] = dbProducts.map((p: any) => {
         const productLevelRecipe = parseComboRecipe(p.image_url);
@@ -144,8 +155,19 @@ export async function getProducts(query?: { search?: string; categoryId?: string
                   { ...v, packaging_type: variantTier?.packaging_type ?? null },
                   tierPricing?.pre_packed_meta
                 ),
+            is_pre_packed: Boolean(variantTier?.is_pre_packed),
+            has_batches: batchVariantIds.has(v.id),
           };
         });
+
+        const liveBulkVariants = variants.filter((v) => isBulkLiquidVariant(v));
+        const liveBulkLiters =
+          liveBulkVariants.length > 0
+            ? liveBulkVariants.reduce((sum, v) => sum + (Number(v.current_stock) || 0), 0)
+            : tierPricing?.bulk_liquid?.quantity_liters;
+        const liveBulkCost =
+          liveBulkVariants.find((v) => v.cost_price > 0)?.cost_price ??
+          tierPricing?.bulk_liquid?.cost_per_liter;
 
         return {
           id: p.id,
@@ -158,8 +180,8 @@ export async function getProducts(query?: { search?: string; categoryId?: string
           hsn: p.hsn || "",
           status: p.status === "inactive" ? "inactive" : "active",
           is_combo: Boolean(productLevelRecipe && productLevelRecipe.length > 0) || variants.some((v) => v.is_combo),
-          bulk_liquid_liters: tierPricing?.bulk_liquid?.quantity_liters,
-          bulk_liquid_cost: tierPricing?.bulk_liquid?.cost_per_liter,
+          bulk_liquid_liters: liveBulkLiters,
+          bulk_liquid_cost: liveBulkCost,
           variants,
         };
       });

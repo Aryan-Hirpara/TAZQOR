@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
-import { formatNotesWithPackaging } from "@/lib/orders/order-packaging";
+import {
+  formatDocumentNotes,
+  type StockDeductionSource,
+} from "@/lib/orders/order-packaging";
 
 interface OrderLineInput {
   product_variant_id: string;
   quantity: number;
   unit_price: number;
+  stock_source?: StockDeductionSource;
 }
 
 export async function POST(request: NextRequest) {
@@ -34,7 +38,7 @@ export async function POST(request: NextRequest) {
         : null;
     const rawPkg = Number(body?.packaging_charge);
     const packagingCharge = Number.isFinite(rawPkg) && rawPkg > 0 ? Math.round(rawPkg * 100) / 100 : 0;
-    const notes = formatNotesWithPackaging(packagingCharge, rawNotes);
+    const notes = formatDocumentNotes({ packagingCharge, rawNotes });
     const rawItems: OrderLineInput[] = Array.isArray(body?.items)
       ? body.items
       : [];
@@ -114,9 +118,10 @@ export async function POST(request: NextRequest) {
       unit_price: Number(item.unit_price) || 0,
     }));
 
-    const { error: itemsErr } = await auth.db
+    const { data: insertedItems, error: itemsErr } = await auth.db
       .from("order_items")
-      .insert(itemRows);
+      .insert(itemRows)
+      .select("id, product_variant_id");
 
     if (itemsErr) {
       await auth.db.from("orders").delete().eq("id", insertedOrder.id);
@@ -128,6 +133,29 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 }
       );
+    }
+
+    const stockSources: Record<string, StockDeductionSource> = {};
+    (insertedItems || []).forEach((row: { id: string; product_variant_id: string }, idx: number) => {
+      const src = rawItems[idx]?.stock_source;
+      if (src === "ready_made" || src === "bulk") {
+        stockSources[row.id] = src;
+        stockSources[`#${idx}:${row.product_variant_id}`] = src;
+      }
+    });
+
+    if (Object.keys(stockSources).length > 0) {
+      const updatedNotes = formatDocumentNotes({
+        packagingCharge,
+        stockSources,
+        rawNotes,
+      });
+      await auth.db
+        .from("orders")
+        .update({ notes: updatedNotes })
+        .eq("id", insertedOrder.id)
+        .eq("business_id", businessId);
+      insertedOrder.notes = updatedNotes;
     }
 
     // Trigger real-time mobile push notification

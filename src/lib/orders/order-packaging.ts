@@ -7,8 +7,12 @@ import {
   rupeesToPaise,
 } from "@/lib/calculations/money";
 
+export type StockDeductionSource = "auto" | "ready_made" | "bulk";
+
 const PACKAGING_NOTES_PREFIX_RE =
   /^\[Packaging:\s*([0-9]+(?:\.[0-9]+)?)\](?:\r?\n([\s\S]*))?$/i;
+const STOCK_SOURCE_NOTES_PREFIX_RE =
+  /^\[StockSource:\s*(\{[^\n\r]*\})\](?:\r?\n([\s\S]*))?$/i;
 
 /**
  * Computes the single general packaging charge for an order or invoice.
@@ -31,6 +35,76 @@ export function computeGeneralPackagingCharge(input: {
 }
 
 /**
+ * Parses leading `[Packaging: ...]` and `[StockSource: ...]` metadata headers
+ * from order/invoice notes while preserving clean user-facing text.
+ */
+export function parseOrderDocumentMetadata(rawNotes: string | null | undefined): {
+  packagingCharge: number;
+  stockSources: Record<string, StockDeductionSource>;
+  cleanNotes: string | undefined;
+} {
+  let remaining = typeof rawNotes === "string" ? rawNotes.trim() : "";
+  let packagingCharge = 0;
+  const stockSources: Record<string, StockDeductionSource> = {};
+
+  for (let i = 0; i < 4 && remaining; i++) {
+    const pkgMatch = remaining.match(PACKAGING_NOTES_PREFIX_RE);
+    if (pkgMatch) {
+      const charge = Number(pkgMatch[1]);
+      if (Number.isFinite(charge) && charge > 0) {
+        packagingCharge = round2(charge);
+      }
+      remaining = (pkgMatch[2] || "").trim();
+      continue;
+    }
+
+    const srcMatch = remaining.match(STOCK_SOURCE_NOTES_PREFIX_RE);
+    if (srcMatch) {
+      try {
+        const parsed = JSON.parse(srcMatch[1]);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (v === "ready_made" || v === "bulk") {
+              stockSources[k] = v;
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed metadata block
+      }
+      remaining = (srcMatch[2] || "").trim();
+      continue;
+    }
+
+    break;
+  }
+
+  return {
+    packagingCharge,
+    stockSources,
+    cleanNotes: remaining || undefined,
+  };
+}
+
+/**
+ * Resolves the stock source preference for a specific order/invoice line item.
+ */
+export function resolveLineStockSource(
+  stockSources: Record<string, StockDeductionSource> | null | undefined,
+  itemId: string,
+  index: number,
+  variantId: string
+): StockDeductionSource {
+  if (!stockSources) return "auto";
+  return (
+    stockSources[itemId] ??
+    stockSources[`#${index}:${variantId}`] ??
+    stockSources[variantId] ??
+    "auto"
+  );
+}
+
+/**
  * Parses an optional `[Packaging: amount]` metadata prefix from order/invoice notes,
  * returning both the numeric packaging charge and user-facing clean notes.
  */
@@ -38,43 +112,61 @@ export function parsePackagingChargeAndNotes(rawNotes: string | null | undefined
   packagingCharge: number;
   cleanNotes: string | undefined;
 } {
-  const rawStr = typeof rawNotes === "string" ? rawNotes.trim() : "";
-  if (!rawStr) {
-    return { packagingCharge: 0, cleanNotes: undefined };
+  const { packagingCharge, cleanNotes } = parseOrderDocumentMetadata(rawNotes);
+  return { packagingCharge, cleanNotes };
+}
+
+/**
+ * Encodes optional general packaging charge and explicit per-line stock sources
+ * in clean metadata headers without exposing internal tags to users.
+ */
+export function formatDocumentNotes(input: {
+  packagingCharge?: number;
+  stockSources?: Record<string, StockDeductionSource>;
+  rawNotes?: string | null | undefined;
+}): string | null {
+  const { cleanNotes } = parseOrderDocumentMetadata(input.rawNotes);
+  const headers: string[] = [];
+
+  const pkg = Number(input.packagingCharge);
+  const validPkg = Number.isFinite(pkg) && pkg > 0 ? round2(pkg) : 0;
+  if (validPkg > 0) {
+    headers.push(`[Packaging: ${validPkg.toFixed(2)}]`);
   }
 
-  const match = rawStr.match(PACKAGING_NOTES_PREFIX_RE);
-  if (!match) {
-    return { packagingCharge: 0, cleanNotes: rawStr || undefined };
+  const sanitizedSources: Record<string, StockDeductionSource> = {};
+  if (input.stockSources) {
+    for (const [k, v] of Object.entries(input.stockSources)) {
+      if (v === "ready_made" || v === "bulk") {
+        sanitizedSources[k] = v;
+      }
+    }
+  }
+  if (Object.keys(sanitizedSources).length > 0) {
+    headers.push(`[StockSource: ${JSON.stringify(sanitizedSources)}]`);
   }
 
-  const charge = Number(match[1]);
-  const validCharge = Number.isFinite(charge) && charge > 0 ? round2(charge) : 0;
-  const clean = (match[2] || "").trim();
-  return {
-    packagingCharge: validCharge,
-    cleanNotes: clean || undefined,
-  };
+  if (headers.length === 0) {
+    return cleanNotes || null;
+  }
+
+  return cleanNotes ? `${headers.join("\n")}\n${cleanNotes}` : headers.join("\n");
 }
 
 /**
  * Encodes a positive general packaging charge as a clean header tag in notes
- * without losing user notes or duplicating existing packaging headers.
+ * without losing user notes, existing stock-source metadata, or duplicating headers.
  */
 export function formatNotesWithPackaging(
   packagingCharge: number,
   rawNotes: string | null | undefined
 ): string | null {
-  const { cleanNotes } = parsePackagingChargeAndNotes(rawNotes);
-  const pkg = Number(packagingCharge);
-  const validPkg = Number.isFinite(pkg) && pkg > 0 ? round2(pkg) : 0;
-
-  if (validPkg <= 0) {
-    return cleanNotes || null;
-  }
-
-  const header = `[Packaging: ${validPkg.toFixed(2)}]`;
-  return cleanNotes ? `${header}\n${cleanNotes}` : header;
+  const { stockSources, cleanNotes } = parseOrderDocumentMetadata(rawNotes);
+  return formatDocumentNotes({
+    packagingCharge,
+    stockSources,
+    rawNotes: cleanNotes,
+  });
 }
 
 /**
