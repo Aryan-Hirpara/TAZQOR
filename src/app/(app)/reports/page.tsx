@@ -8,21 +8,18 @@ import { formatINR } from "@/lib/formatting/currency";
 import { toLocalYMD } from "@/lib/formatting/dates";
 import { MobileSalesAnalyzing } from "@/components/dashboard/MobileSalesAnalyzing";
 import { createClient } from "@/lib/supabase/client";
+import {
+  computeFinancialReportMetrics,
+  type CitySalesRow,
+  type InventoryUnitBreakdownRow,
+  type ReportCatalogVariantMeta,
+  type ReportInvoiceRow,
+  type ReportStockMovementRow,
+  type TopProductLine,
+} from "@/lib/reports/report-metrics";
+import type { RawExpenseDbRow } from "@/lib/expenses/expense-record";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
-
-interface TopProduct {
-  name: string;
-  sales: number;
-  units: number;
-  share: number;
-}
-
-interface CitySales {
-  city: string;
-  sales: number;
-  percentage: number;
-}
 
 function getCurrentFiscalRange() {
   const now = new Date();
@@ -42,13 +39,19 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
 
   const [revenue, setRevenue] = useState(0);
-  const [totalCogs, setTotalCogs] = useState(0);
+  const [grossProfit, setGrossProfit] = useState(0);
+  const [grossMarginPct, setGrossMarginPct] = useState(0);
   const [operatingExpenses, setOperatingExpenses] = useState(0);
+  const [netProfit, setNetProfit] = useState(0);
+  const [netMarginPct, setNetMarginPct] = useState(0);
   const [totalCollections, setTotalCollections] = useState(0);
+  const [totalOutstanding, setTotalOutstanding] = useState(0);
+  const [totalBillsCount, setTotalBillsCount] = useState(0);
   const [dispatchedCount, setDispatchedCount] = useState(0);
   const [deliveredCount, setDeliveredCount] = useState(0);
-  const [topProducts, setTopProducts] = useState<TopProduct[]>([]);
-  const [salesByCity, setSalesByCity] = useState<CitySales[]>([]);
+  const [topProducts, setTopProducts] = useState<TopProductLine[]>([]);
+  const [inventoryBreakdown, setInventoryBreakdown] = useState<InventoryUnitBreakdownRow[]>([]);
+  const [salesByCity, setSalesByCity] = useState<CitySalesRow[]>([]);
 
   const fyInfo = getCurrentFiscalRange();
 
@@ -78,11 +81,18 @@ export default function ReportsPage() {
         const startIso = new Date(sY, sM - 1, sD, 0, 0, 0, 0).toISOString();
         const endIso = new Date(eY, eM - 1, eD, 23, 59, 59, 999).toISOString();
 
-        const [{ data: invData }, { data: expData }, { data: payData }, { data: ordData }] = await Promise.all([
+        const [
+          { data: invData },
+          { data: expData },
+          { data: payData },
+          { data: ordData },
+          { data: movData },
+          { data: catVarData },
+        ] = await Promise.all([
           supabase
             .from("invoices")
             .select(
-              "id, grand_total, status, invoice_date, created_at, customers(name, city), invoice_items(id, description, quantity, line_total, product_variants(cost_price), invoice_item_batches(quantity_allocated, batches(cost_per_unit)))"
+              "id, grand_total, status, invoice_date, created_at, customers(name, city), invoice_items(id, product_variant_id, description, quantity, line_total, product_variants(id, name, pack_size, sku, cost_price, products(id, name, image_url)), invoice_item_batches(quantity_allocated, batches(cost_per_unit)))"
             )
             .eq("business_id", BUSINESS_ID)
             .gte("invoice_date", startDate)
@@ -90,7 +100,7 @@ export default function ReportsPage() {
             .order("created_at", { ascending: false }),
           supabase
             .from("expenses")
-            .select("id, amount, expense_date")
+            .select("id, amount, expense_date, paid_by, description, vendor")
             .eq("business_id", BUSINESS_ID)
             .gte("expense_date", startDate)
             .lte("expense_date", endDate),
@@ -106,91 +116,43 @@ export default function ReportsPage() {
             .eq("business_id", BUSINESS_ID)
             .gte("created_at", startIso)
             .lte("created_at", endIso),
+          supabase
+            .from("stock_movements")
+            .select(
+              "product_variant_id, movement_type, quantity, reference_type, created_at, product_variants(id, name, pack_size, sku, products(name, image_url))"
+            )
+            .eq("business_id", BUSINESS_ID)
+            .gte("created_at", startIso)
+            .lte("created_at", endIso),
+          supabase
+            .from("product_variants")
+            .select("id, name, pack_size, sku, cost_price, products(name, image_url)")
+            .eq("business_id", BUSINESS_ID),
         ]);
 
-        if (invData) {
-          const validInvoices = invData.filter((i: any) => i.status !== "cancelled" && i.status !== "draft");
-          const rev = validInvoices.reduce((sum: number, inv: any) => sum + (Number(inv.grand_total) || 0), 0);
-          setRevenue(rev);
+        const computed = computeFinancialReportMetrics({
+          invoices: (invData || []) as unknown as ReportInvoiceRow[],
+          expenses: (expData || []) as unknown as RawExpenseDbRow[],
+          payments: (payData || []) as Array<{ amount?: number | string | null }>,
+          orders: (ordData || []) as Array<{ status?: string | null }>,
+          stockMovements: (movData || []) as unknown as ReportStockMovementRow[],
+          catalogVariants: (catVarData || []) as unknown as ReportCatalogVariantMeta[],
+        });
 
-          let cogsSum = 0;
-          const prodMap: Record<string, { units: number; sales: number }> = {};
-
-          validInvoices.forEach((inv: any) => {
-            const items = (inv.invoice_items as any[]) || [];
-            items.forEach((it) => {
-              const name = it.description || "Product";
-              const qty = Number(it.quantity) || 0;
-              if (!prodMap[name]) {
-                prodMap[name] = { units: 0, sales: 0 };
-              }
-              prodMap[name].units += qty;
-              prodMap[name].sales += Number(it.line_total) || 0;
-
-              const batchesAlloc = (it.invoice_item_batches as any[]) || [];
-              if (batchesAlloc.length > 0) {
-                batchesAlloc.forEach((ba) => {
-                  const allocQty = Number(ba.quantity_allocated) || 0;
-                  const unitCost = Number(ba.batches?.cost_per_unit) || Number(it.product_variants?.cost_price) || 0;
-                  cogsSum += allocQty * unitCost;
-                });
-              } else {
-                const fallbackCost = Number(it.product_variants?.cost_price) || 0;
-                cogsSum += qty * fallbackCost;
-              }
-            });
-          });
-          setTotalCogs(cogsSum);
-
-          const totalProdSales = Object.values(prodMap).reduce((s, p) => s + p.sales, 0) || rev || 1;
-          const prods: TopProduct[] = Object.entries(prodMap)
-            .map(([name, data]) => ({
-              name,
-              sales: data.sales,
-              units: data.units,
-              share: Number(((data.sales / totalProdSales) * 100).toFixed(1)),
-            }))
-            .sort((a, b) => b.sales - a.sales);
-          setTopProducts(prods);
-
-          const formatCityName = (raw: string) => {
-            const trimmed = raw.trim();
-            if (!trimmed) return "Unspecified";
-            return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
-          };
-
-          const cityMap: Record<string, number> = {};
-          validInvoices.forEach((inv: any) => {
-            const rawCity = (inv.customers as any)?.city;
-            const city = rawCity ? formatCityName(rawCity) : "Unspecified";
-            cityMap[city] = (cityMap[city] || 0) + (Number(inv.grand_total) || 0);
-          });
-
-          const totalCitySales = Object.values(cityMap).reduce((s, c) => s + c, 0) || rev || 1;
-          const cities: CitySales[] = Object.entries(cityMap)
-            .map(([city, sales]) => ({
-              city,
-              sales,
-              percentage: Number(((sales / totalCitySales) * 100).toFixed(1)),
-            }))
-            .sort((a, b) => b.sales - a.sales);
-          setSalesByCity(cities);
-        }
-
-        if (expData) {
-          const totalExp = expData.reduce((sum: number, e: any) => sum + (Number(e.amount) || 0), 0);
-          setOperatingExpenses(totalExp);
-        }
-
-        if (payData) {
-          const totalPay = payData.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
-          setTotalCollections(totalPay);
-        }
-
-        if (ordData) {
-          setDispatchedCount(ordData.filter((o: any) => o.status === "dispatched").length);
-          setDeliveredCount(ordData.filter((o: any) => o.status === "delivered").length);
-        }
+        setRevenue(computed.revenue);
+        setGrossProfit(computed.grossProfit);
+        setGrossMarginPct(computed.grossMarginPct);
+        setOperatingExpenses(computed.operatingExpenses);
+        setNetProfit(computed.netProfit);
+        setNetMarginPct(computed.netMarginPct);
+        setTotalCollections(computed.totalCollections);
+        setTotalOutstanding(computed.totalOutstanding);
+        setTotalBillsCount(computed.totalBillsCount);
+        setDispatchedCount(computed.dispatchedCount);
+        setDeliveredCount(computed.deliveredCount);
+        setTopProducts(computed.topProducts);
+        setInventoryBreakdown(computed.inventoryBreakdown);
+        setSalesByCity(computed.salesByCity);
       } catch (err) {
         console.warn("Error fetching reports data:", err);
       } finally {
@@ -200,12 +162,6 @@ export default function ReportsPage() {
 
     fetchReportsData();
   }, [period, fyInfo.endDate, fyInfo.startDate]);
-
-  const grossProfit = Math.max(0, revenue - totalCogs);
-  const grossMarginPct = revenue > 0 ? Number(((grossProfit / revenue) * 100).toFixed(1)) : 0;
-  const netProfit = Math.max(0, grossProfit - operatingExpenses);
-  const netMarginPct = revenue > 0 ? Number(((netProfit / revenue) * 100).toFixed(1)) : 0;
-  const totalOutstanding = Math.max(0, revenue - totalCollections);
 
   const handleExportCSV = () => {
     const sanitize = (val: string | number) => {
@@ -217,9 +173,22 @@ export default function ReportsPage() {
     };
 
     let csv = "\uFEFF";
-    csv += "Product Name,Units Sold,Total Sales (INR),Revenue Share (%)\r\n";
+    csv += "Top Selling Product Lines\r\n";
+    csv += "Product Name,Billed Units,Total Sales (INR),Revenue Share (%)\r\n";
     for (const p of topProducts) {
       csv += `${sanitize(p.name)},${sanitize(p.units)},${sanitize(p.sales)},${sanitize(p.share)}\r\n`;
+    }
+
+    csv += "\r\nInventory Units Sold & Deducted\r\n";
+    csv += "Product Variant,Direct Sold,Combo Sold,Total Sold,Adjustments,Net Inventory Deducted\r\n";
+    for (const row of inventoryBreakdown) {
+      csv += `${sanitize(row.label)},${sanitize(row.directUnits)},${sanitize(row.comboUnits)},${sanitize(row.totalSoldUnits)},${sanitize(row.adjustmentNetDeducted)},${sanitize(row.netDeductedUnits)}\r\n`;
+    }
+
+    csv += "\r\nSales by Territory\r\n";
+    csv += "City,Number of Sales,Units Sold,Total Sales (INR),Revenue Share (%)\r\n";
+    for (const c of salesByCity) {
+      csv += `${sanitize(c.city)},${sanitize(c.salesCount)},${sanitize(c.unitsSold)},${sanitize(c.sales)},${sanitize(c.percentage)}\r\n`;
     }
 
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -231,14 +200,229 @@ export default function ReportsPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
 
     toast.success("CSV report exported!");
   };
 
+  const maxNetDeducted = Math.max(
+    1,
+    ...inventoryBreakdown.map((r) => Math.max(0, r.netDeductedUnits))
+  );
+
+  const periodControls = (
+    <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+      <div className="flex items-center gap-1 p-1 bg-white/55 backdrop-blur-md rounded-full border border-white/70 shadow-sm w-full sm:w-fit">
+        {(
+          [
+            { key: "this_month", label: "This Month" },
+            { key: "last_month", label: "Last Month" },
+            { key: "year", label: fyInfo.label },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setPeriod(tab.key)}
+            className={`flex-1 sm:flex-initial px-3.5 sm:px-4 min-h-[40px] flex items-center justify-center text-xs font-light rounded-full transition-all cursor-pointer whitespace-nowrap ${
+              period === tab.key
+                ? "bg-black text-white font-normal shadow-sm"
+                : "text-neutral-700 hover:text-black"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        onClick={handleExportCSV}
+        className="flex items-center justify-center gap-2 h-10 px-5 rounded-full bg-black text-white text-xs sm:text-sm font-normal shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer"
+      >
+        <Download className="w-4 h-4 text-[#E0FE52]" />
+        <span>Export CSV</span>
+      </button>
+    </div>
+  );
+
+  const reportBreakdownsSection = (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Product Sales + Inventory Stock Deduction Reconciliation */}
+      <div className="lg:col-span-8 bg-white/55 backdrop-blur-xl rounded-[28px] p-5 sm:p-6 border border-white/65 shadow-none space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/50">
+          <h3 className="text-sm font-normal text-neutral-900">
+            Top selling product lines
+          </h3>
+          <span className="text-xs font-light text-neutral-400">
+            Ranked by revenue contribution
+          </span>
+        </div>
+
+        {topProducts.length === 0 ? (
+          <div className="py-8 text-center text-xs text-neutral-500">
+            No finalized invoice items in this period yet.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {topProducts.map((p) => (
+              <div key={p.key} className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between text-xs gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-normal text-neutral-900">{p.name}</span>
+                    {p.isCombo && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/[0.06] text-neutral-700 whitespace-nowrap shrink-0">
+                        Combo Pack
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0 ml-auto">
+                    <span className="font-light text-neutral-500">
+                      {p.units} {p.isCombo ? (p.units === 1 ? "pack" : "packs") : p.units === 1 ? "unit" : "units"}
+                    </span>
+                    <span className="font-semibold text-neutral-900">{formatINR(p.sales)}</span>
+                  </div>
+                </div>
+                <div className="h-1.5 w-full bg-black/10 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-neutral-900 rounded-full transition-all duration-500"
+                    style={{ width: `${Math.min(100, Math.max(5, p.share))}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Inventory Units Sold & Deducted (Direct + Combo + Adjustments) */}
+        <div className="pt-4 border-t border-white/50 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-medium text-neutral-900">
+              Inventory units sold &amp; deducted (includes combo items)
+            </h4>
+            <span className="text-[11px] font-light text-neutral-500">
+              Matches stock deducted from batches
+            </span>
+          </div>
+
+          {inventoryBreakdown.length === 0 ? (
+            <p className="text-xs text-neutral-400 font-light py-2">
+              No stock deductions recorded in this period.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {inventoryBreakdown.map((row) => {
+                const widthPct = Math.min(
+                  100,
+                  Math.max(5, Math.round((Math.max(0, row.netDeductedUnits) / maxNetDeducted) * 100))
+                );
+                const detailParts: string[] = [];
+                if (row.directUnits > 0) detailParts.push(`${row.directUnits} direct`);
+                if (row.comboUnits > 0) detailParts.push(`${row.comboUnits} in combos`);
+                if (row.adjustmentNetDeducted !== 0) {
+                  detailParts.push(
+                    row.adjustmentNetDeducted > 0
+                      ? `+${row.adjustmentNetDeducted} adj out`
+                      : `${row.adjustmentNetDeducted} adj in`
+                  );
+                }
+
+                return (
+                  <div key={row.variantId} className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <span className="font-normal text-neutral-900">{row.label}</span>
+                        {detailParts.length > 0 && (
+                          <span className="ml-2 text-[11px] text-neutral-500 font-light">
+                            ({detailParts.join(" · ")})
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 ml-auto">
+                        <span className="text-[11px] text-neutral-600 font-light">
+                          {row.totalSoldUnits} sold
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-black/[0.06] text-neutral-900 text-[11px] font-medium">
+                          {row.netDeductedUnits} deducted
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full bg-black/10 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-neutral-700 rounded-full transition-all duration-500"
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Regional Territory Breakdown */}
+      <div className="lg:col-span-4 bg-white/55 backdrop-blur-xl rounded-[28px] p-5 sm:p-6 border border-white/65 shadow-none flex flex-col justify-between gap-4">
+        <div>
+          <div className="pb-3 border-b border-white/50 flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-normal text-neutral-900">
+                Sales by territory
+              </h3>
+              <span className="text-xs font-light text-neutral-400">Regional markets</span>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-black/[0.06] text-neutral-700 text-[11px] font-medium whitespace-nowrap shrink-0">
+              {totalBillsCount} {totalBillsCount === 1 ? "sale" : "sales"}
+            </span>
+          </div>
+
+          {salesByCity.length === 0 ? (
+            <div className="py-10 text-center text-xs text-neutral-500">
+              No regional sales recorded in this period.
+            </div>
+          ) : (
+            <div className="space-y-4 mt-4">
+              {salesByCity.map((c) => (
+                <div key={c.city} className="space-y-2">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-normal text-neutral-900 truncate">{c.city}</span>
+                      <span className="text-[11px] font-light text-neutral-500 whitespace-nowrap shrink-0">
+                        {c.salesCount} {c.salesCount === 1 ? "sale" : "sales"} ({c.percentage}%)
+                      </span>
+                    </div>
+                    <span className="font-semibold text-neutral-900 shrink-0">
+                      {formatINR(c.sales)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-black/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#D7FF00] rounded-full transition-all duration-500"
+                      style={{ width: `${Math.min(100, Math.max(5, c.percentage))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="pt-4 border-t border-white/50 text-[11px] font-light text-neutral-500 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Collections: <strong className="font-semibold text-neutral-900">{formatINR(totalCollections)}</strong>
+          </span>
+          <span>
+            Outstanding: <strong className="font-semibold text-neutral-900">{formatINR(totalOutstanding)}</strong>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="min-h-screen pb-12">
-      {/* Mobile "Sales Analyzing" Screen */}
-      <div className="md:hidden pt-2 px-1">
+      {/* Mobile "Sales Analyzing" Screen + Detailed Period Reports */}
+      <div className="md:hidden pt-2 px-1 space-y-4">
         <MobileSalesAnalyzing
           grossProfit={grossProfit}
           netProfit={netProfit}
@@ -247,6 +431,29 @@ export default function ReportsPage() {
           dispatchedCount={dispatchedCount}
           deliveredCount={deliveredCount}
         />
+
+        <div className="space-y-4 px-1">
+          {periodControls}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-white/55 backdrop-blur-xl border border-white/65 rounded-[22px] p-4">
+              <span className="text-[11px] font-light text-neutral-500 block">
+                Total invoiced revenue
+              </span>
+              <div className="text-xl font-semibold text-neutral-900 mt-1 tracking-tight">
+                {loading ? "—" : formatINR(revenue)}
+              </div>
+            </div>
+            <div className="bg-white/55 backdrop-blur-xl border border-white/65 rounded-[22px] p-4">
+              <span className="text-[11px] font-light text-neutral-500 block">
+                Operating expenses
+              </span>
+              <div className="text-xl font-semibold text-neutral-900 mt-1 tracking-tight">
+                {loading ? "—" : formatINR(operatingExpenses)}
+              </div>
+            </div>
+          </div>
+          {reportBreakdownsSection}
+        </div>
       </div>
 
       <div className="hidden md:block">
@@ -254,46 +461,7 @@ export default function ReportsPage() {
 
         <div className="space-y-6 pt-2">
           {/* Controls Bar */}
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-            <div className="flex items-center gap-1.5 p-1 bg-white/55 backdrop-blur-md rounded-full border border-white/70 shadow-sm">
-              <button
-                type="button"
-                onClick={() => setPeriod("this_month")}
-                className={`px-4 min-h-[44px] flex items-center justify-center text-xs font-light rounded-full transition-all cursor-pointer ${
-                  period === "this_month" ? "bg-black text-white font-normal shadow-sm" : "text-neutral-700 hover:text-black"
-                }`}
-              >
-                This Month
-              </button>
-              <button
-                type="button"
-                onClick={() => setPeriod("last_month")}
-                className={`px-4 min-h-[44px] flex items-center justify-center text-xs font-light rounded-full transition-all cursor-pointer ${
-                  period === "last_month" ? "bg-black text-white font-normal shadow-sm" : "text-neutral-700 hover:text-black"
-                }`}
-              >
-                Last Month
-              </button>
-              <button
-                type="button"
-                onClick={() => setPeriod("year")}
-                className={`px-4 min-h-[44px] flex items-center justify-center text-xs font-light rounded-full transition-all cursor-pointer ${
-                  period === "year" ? "bg-black text-white font-normal shadow-sm" : "text-neutral-700 hover:text-black"
-                }`}
-              >
-                {fyInfo.label}
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="flex items-center justify-center gap-2 h-10 px-5 rounded-full bg-black text-white text-xs sm:text-sm font-normal shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-[#E0FE52]" />
-              <span>Export CSV</span>
-            </button>
-          </div>
+          {periodControls}
 
           {/* Financial Summary Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
@@ -305,7 +473,7 @@ export default function ReportsPage() {
                 {loading ? "—" : formatINR(revenue)}
               </div>
               <p className="text-[10px] sm:text-[11px] font-light text-neutral-500 mt-0.5 truncate">
-                From finalized bills
+                From {totalBillsCount} finalized {totalBillsCount === 1 ? "bill" : "bills"}
               </p>
             </div>
 
@@ -344,94 +512,22 @@ export default function ReportsPage() {
                 Net profit ({netMarginPct}%)
               </span>
               <div className="flex items-center gap-1.5 mt-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    netProfit < 0 ? "bg-rose-500" : "bg-emerald-500"
+                  }`}
+                />
                 <span className="text-2xl sm:text-3xl font-semibold text-neutral-900 tracking-tight">
                   {loading ? "—" : formatINR(netProfit)}
                 </span>
               </div>
               <p className="text-[10px] sm:text-[11px] font-light text-neutral-500 mt-0.5 truncate">
-                Gross margin minus expenses
+                {netProfit < 0 ? "Net loss after expenses" : "Gross margin minus expenses"}
               </p>
             </div>
           </div>
 
-          {/* Product Sales Breakdown */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-8 bg-white/55 backdrop-blur-xl rounded-[28px] p-6 border border-white/65 shadow-none space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-white/50">
-                <h3 className="text-sm font-normal text-neutral-900">
-                  Top selling product lines
-                </h3>
-                <span className="text-xs font-light text-neutral-400">Ranked by revenue contribution</span>
-              </div>
-
-              {topProducts.length === 0 ? (
-                <div className="py-10 text-center text-xs text-neutral-500">
-                  No finalized invoice items in this period yet.
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {topProducts.map((p) => (
-                    <div key={p.name} className="space-y-2">
-                      <div className="flex items-center justify-between text-xs gap-2">
-                        <span className="font-normal text-neutral-900 truncate">{p.name}</span>
-                        <div className="flex items-center gap-3 shrink-0">
-                          <span className="font-light text-neutral-500">{p.units} units</span>
-                          <span className="font-semibold text-neutral-900">{formatINR(p.sales)}</span>
-                        </div>
-                      </div>
-                      <div className="h-1.5 w-full bg-black/10 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-neutral-900 rounded-full transition-all duration-500"
-                          style={{ width: `${Math.min(100, Math.max(5, p.share))}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Regional Territory Breakdown */}
-            <div className="lg:col-span-4 bg-white/55 backdrop-blur-xl rounded-[28px] p-6 border border-white/65 shadow-none flex flex-col justify-between gap-4">
-              <div>
-                <div className="pb-3 border-b border-white/50">
-                  <h3 className="text-sm font-normal text-neutral-900">
-                    Sales by territory
-                  </h3>
-                  <span className="text-xs font-light text-neutral-400">Regional markets</span>
-                </div>
-
-                {salesByCity.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-neutral-500">
-                    No regional sales recorded in this period.
-                  </div>
-                ) : (
-                  <div className="space-y-4 mt-4">
-                    {salesByCity.map((c) => (
-                      <div key={c.city} className="space-y-2">
-                        <div className="flex items-center justify-between text-xs gap-2">
-                          <span className="font-normal text-neutral-900 truncate">{c.city}</span>
-                          <span className="font-semibold text-neutral-900 shrink-0">{formatINR(c.sales)}</span>
-                        </div>
-                        <div className="h-1.5 w-full bg-black/10 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-[#D7FF00] rounded-full transition-all duration-500"
-                            style={{ width: `${Math.min(100, Math.max(5, c.percentage))}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-4 border-t border-white/50 text-[11px] font-light text-neutral-500 flex items-center justify-between gap-2">
-                <span>Collections: <strong className="font-semibold text-neutral-900">{formatINR(totalCollections)}</strong></span>
-                <span>Outstanding: <strong className="font-semibold text-neutral-900">{formatINR(totalOutstanding)}</strong></span>
-              </div>
-            </div>
-          </div>
+          {reportBreakdownsSection}
         </div>
       </div>
     </div>
