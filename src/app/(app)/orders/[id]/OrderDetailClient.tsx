@@ -27,6 +27,7 @@ import {
 import {
   computeOrderTotalWithPackaging,
   parseOrderDocumentMetadata,
+  resolveLinePackagingTotal,
   resolveLineStockSource,
 } from "@/lib/orders/order-packaging";
 
@@ -202,7 +203,7 @@ export default function OrderDetailClient({ id }: { id: string }) {
     totalAmount,
     cleanNotes,
   } = computeOrderTotalWithPackaging(items, order.notes);
-  const { stockSources } = parseOrderDocumentMetadata(order.notes);
+  const { stockSources, linePackagingTotals } = parseOrderDocumentMetadata(order.notes);
   const cust = order.customers || {};
 
   return (
@@ -387,6 +388,12 @@ export default function OrderDetailClient({ id }: { id: string }) {
                     idx,
                     it.product_variant_id
                   );
+                  const linePkg = resolveLinePackagingTotal(
+                    linePackagingTotals,
+                    it.id,
+                    idx,
+                    it.product_variant_id
+                  );
                   return (
                     <tr key={it.id}>
                       <td className="py-3.5 px-6">
@@ -400,6 +407,11 @@ export default function OrderDetailClient({ id }: { id: string }) {
                           {src === "bulk" && (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200/70">
                               From Bulk Tank
+                            </span>
+                          )}
+                          {linePkg > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-neutral-100 text-neutral-700 border border-black/10">
+                              Incl. {formatINR(linePkg)} pkg
                             </span>
                           )}
                         </div>

@@ -3,6 +3,7 @@ import { parseExpenseRow, RawExpenseDbRow } from "@/lib/expenses/expense-record"
 
 export interface ReportInvoiceBatchRow {
   quantity_allocated?: number | string | null;
+  cost_per_unit?: number | string | null;
   batches?: {
     cost_per_unit?: number | string | null;
   } | null;
@@ -247,7 +248,10 @@ export function computeFinancialReportMetrics(input: {
         for (const ba of batchesAlloc) {
           const allocQty = Number(ba.quantity_allocated) || 0;
           const unitCost =
-            Number(ba.batches?.cost_per_unit) || Number(pv?.cost_price) || 0;
+            Number(ba.cost_per_unit) ||
+            Number(ba.batches?.cost_per_unit) ||
+            Number(pv?.cost_price) ||
+            0;
           cogsSum += allocQty * unitCost;
         }
       } else {

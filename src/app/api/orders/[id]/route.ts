@@ -12,8 +12,11 @@ import {
   type AllocationDbVariantRow,
 } from "@/lib/orders/order-stock-allocation";
 import {
-  formatNotesWithPackaging,
+  formatDocumentNotes,
   parseOrderDocumentMetadata,
+  resolveLinePackagingTotal,
+  resolveLineStockSource,
+  type StockDeductionSource,
 } from "@/lib/orders/order-packaging";
 
 // ============================================================
@@ -114,6 +117,7 @@ export async function PATCH(
     const {
       packagingCharge,
       stockSources,
+      linePackagingTotals,
       cleanNotes,
     } = parseOrderDocumentMetadata((order as any).notes);
 
@@ -376,7 +380,10 @@ export async function PATCH(
               round_off: 0,
               grand_total: Number(grandTotal.toFixed(2)),
               status: "draft",
-              notes: formatNotesWithPackaging(packagingCharge, cleanNotes),
+              notes: formatDocumentNotes({
+                packagingCharge,
+                rawNotes: cleanNotes,
+              }),
             })
             .select("id, invoice_number, status")
             .single();
@@ -408,7 +415,57 @@ export async function PATCH(
               line_tax: 0,
               line_total: lineSubtotals[idx].line_total,
             }));
-            await auth.db.from("invoice_items").insert(invoiceItemRows);
+            const { data: insertedInvItems } = await auth.db
+              .from("invoice_items")
+              .insert(invoiceItemRows)
+              .select("id, product_variant_id");
+
+            const invStockSources: Record<string, StockDeductionSource> = {};
+            const invLinePkgTotals: Record<string, number> = {};
+            (insertedInvItems || []).forEach(
+              (invIt: { id: string; product_variant_id: string }, idx: number) => {
+                const srcOrderItem = orderItems[idx];
+                if (!srcOrderItem) return;
+                const resolvedSrc = resolveLineStockSource(
+                  stockSources,
+                  srcOrderItem.id,
+                  idx,
+                  srcOrderItem.product_variant_id
+                );
+                if (resolvedSrc === "ready_made" || resolvedSrc === "bulk") {
+                  invStockSources[invIt.id] = resolvedSrc;
+                  invStockSources[`#${idx}:${invIt.product_variant_id}`] = resolvedSrc;
+                }
+                const resolvedPkg = resolveLinePackagingTotal(
+                  linePackagingTotals,
+                  srcOrderItem.id,
+                  idx,
+                  srcOrderItem.product_variant_id
+                );
+                if (resolvedPkg > 0) {
+                  invLinePkgTotals[invIt.id] = resolvedPkg;
+                  invLinePkgTotals[`#${idx}:${invIt.product_variant_id}`] = resolvedPkg;
+                }
+              }
+            );
+
+            if (
+              Object.keys(invStockSources).length > 0 ||
+              Object.keys(invLinePkgTotals).length > 0
+            ) {
+              await auth.db
+                .from("invoices")
+                .update({
+                  notes: formatDocumentNotes({
+                    packagingCharge,
+                    stockSources: invStockSources,
+                    linePackagingTotals: invLinePkgTotals,
+                    rawNotes: cleanNotes,
+                  }),
+                })
+                .eq("id", invRow.id)
+                .eq("business_id", businessId);
+            }
             linkedInvoice = invRow;
           }
         } else {

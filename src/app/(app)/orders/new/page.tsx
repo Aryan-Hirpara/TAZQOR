@@ -27,10 +27,11 @@ import {
   getCategoryVariantSellingPrice,
   getLineStockAndCostForSource,
   resolveDefaultLineStockSource,
-  supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
 import {
-  computeGeneralPackagingCharge,
+  deriveBaseUnitPriceFromOverride,
+  type LinePackagingMode,
+  recalculateLinePriceForPackaging,
   type StockDeductionSource,
 } from "@/lib/orders/order-packaging";
 import { LineStockSourceSelector } from "@/components/orders/LineStockSourceSelector";
@@ -46,10 +47,13 @@ interface OrderLine {
   product_name: string;
   pack_size: string;
   quantity: number;
+  base_unit_price: number;
   unit_price: number;
   cost_price: number;
   stock_available: number;
   stock_source: StockDeductionSource;
+  packaging_mode: LinePackagingMode;
+  line_packaging_total: number | "";
 }
 
 function getCustomerOptionLabel(c: Customer): string {
@@ -69,8 +73,6 @@ export default function NewOrderPage() {
 
   const [customer, setCustomer] = useState("");
   const [notes, setNotes] = useState("");
-  const [takePackaging, setTakePackaging] = useState(false);
-  const [packagingChargeInput, setPackagingChargeInput] = useState<number | "">("");
   const [lines, setLines] = useState<OrderLine[]>([]);
 
   const selectedCustomerObj = useMemo(
@@ -152,16 +154,20 @@ export default function NewOrderPage() {
             customerCategory: initialCategory,
             stockSource: defaultSrc,
           });
+          const basePrice = getCategoryVariantSellingPrice(first, initialCategory);
           setLines([
             {
               variant_id: first.variant_id,
               product_name: first.prod_name,
               pack_size: first.pack,
               quantity: 1,
-              unit_price: getCategoryVariantSellingPrice(first, initialCategory),
+              base_unit_price: basePrice,
+              unit_price: basePrice,
               cost_price: stockInfo.costPrice,
               stock_available: stockInfo.availableUnits,
               stock_source: defaultSrc,
+              packaging_mode: "loose",
+              line_packaging_total: "",
             },
           ]);
         }
@@ -179,11 +185,6 @@ export default function NewOrderPage() {
     const nextCust = customerList.find((c) => c.id === newCustId);
     const nextCategory: CustomerCategory = nextCust?.type || "retailer";
     const nextEligible = filterVariantsForCustomerCategory(allVariants, nextCategory);
-
-    if (!supportsGeneralPackaging(nextCategory)) {
-      setTakePackaging(false);
-      setPackagingChargeInput("");
-    }
 
     if (nextEligible.length === 0) {
       setLines([]);
@@ -204,16 +205,20 @@ export default function NewOrderPage() {
           customerCategory: nextCategory,
           stockSource: defaultSrc,
         });
+        const basePrice = getCategoryVariantSellingPrice(first, nextCategory);
         return [
           {
             variant_id: first.variant_id,
             product_name: first.prod_name,
             pack_size: first.pack,
             quantity: 1,
-            unit_price: getCategoryVariantSellingPrice(first, nextCategory),
+            base_unit_price: basePrice,
+            unit_price: basePrice,
             cost_price: stockInfo.costPrice,
             stock_available: stockInfo.availableUnits,
             stock_source: defaultSrc,
+            packaging_mode: "loose",
+            line_packaging_total: "",
           },
         ];
       }
@@ -234,15 +239,19 @@ export default function NewOrderPage() {
           customerCategory: nextCategory,
           stockSource: defaultSrc,
         });
+        const basePrice = getCategoryVariantSellingPrice(matched, nextCategory);
         return {
           ...line,
           variant_id: matched.variant_id,
           product_name: matched.prod_name,
           pack_size: matched.pack,
-          unit_price: getCategoryVariantSellingPrice(matched, nextCategory),
+          base_unit_price: basePrice,
+          unit_price: basePrice,
           cost_price: stockInfo.costPrice,
           stock_available: stockInfo.availableUnits,
           stock_source: defaultSrc,
+          packaging_mode: "loose",
+          line_packaging_total: "",
         };
       });
     });
@@ -265,6 +274,7 @@ export default function NewOrderPage() {
       customerCategory: activeCategory,
       stockSource: defaultSrc,
     });
+    const basePrice = getCategoryVariantSellingPrice(picked, activeCategory);
     setLines([
       ...lines,
       {
@@ -272,10 +282,13 @@ export default function NewOrderPage() {
         product_name: picked.prod_name,
         pack_size: picked.pack,
         quantity: 1,
-        unit_price: getCategoryVariantSellingPrice(picked, activeCategory),
+        base_unit_price: basePrice,
+        unit_price: basePrice,
         cost_price: stockInfo.costPrice,
         stock_available: stockInfo.availableUnits,
         stock_source: defaultSrc,
+        packaging_mode: "loose",
+        line_packaging_total: "",
       },
     ]);
   };
@@ -294,16 +307,20 @@ export default function NewOrderPage() {
       customerCategory: activeCategory,
       stockSource: defaultSrc,
     });
+    const basePrice = getCategoryVariantSellingPrice(match, activeCategory);
     const copy = [...lines];
     copy[idx] = {
       ...copy[idx],
       variant_id: match.variant_id,
       product_name: match.prod_name,
       pack_size: match.pack,
-      unit_price: getCategoryVariantSellingPrice(match, activeCategory),
+      base_unit_price: basePrice,
+      unit_price: basePrice,
       cost_price: stockInfo.costPrice,
       stock_available: stockInfo.availableUnits,
       stock_source: defaultSrc,
+      packaging_mode: "loose",
+      line_packaging_total: "",
     };
     setLines(copy);
   };
@@ -328,35 +345,91 @@ export default function NewOrderPage() {
     setLines(copy);
   };
 
-  const handleToggleGeneralPackaging = (nextTake: boolean) => {
-    setTakePackaging(nextTake);
-    if (!nextTake) {
-      setPackagingChargeInput("");
-      // Loose sale (No Packaging) must revert any ready-made toggle back to bulk tank (when bulk applies)
-      setLines((prev) =>
-        prev.map((line) => {
-          const match = allVariants.find((v) => v.variant_id === line.variant_id);
-          if (!match) return line;
-          const revertedSrc = resolveDefaultLineStockSource({
-            variant: match,
-            allCatalogVariants: allVariants,
-            customerCategory: activeCategory,
-          });
-          const stockInfo = getLineStockAndCostForSource({
-            variant: match,
-            allCatalogVariants: allVariants,
-            customerCategory: activeCategory,
-            stockSource: revertedSrc,
-          });
-          return {
-            ...line,
-            stock_source: revertedSrc,
-            cost_price: stockInfo.costPrice,
-            stock_available: stockInfo.availableUnits,
-          };
-        })
-      );
-    }
+  const handleLinePackagingModeChange = (idx: number, nextMode: LinePackagingMode) => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const match = allVariants.find((v) => v.variant_id === line.variant_id);
+    if (!match) return;
+    const nextSource: StockDeductionSource =
+      nextMode === "ready_made" ? "ready_made" : "bulk";
+    const stockInfo = getLineStockAndCostForSource({
+      variant: match,
+      allCatalogVariants: allVariants,
+      customerCategory: activeCategory,
+      stockSource: nextSource,
+    });
+    const nextPkgInput = nextMode === "loose" ? "" : line.line_packaging_total;
+    const { unitPrice } = recalculateLinePriceForPackaging({
+      baseUnitPrice: line.base_unit_price,
+      quantity: line.quantity,
+      packagingMode: nextMode,
+      linePackagingTotal: nextPkgInput,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      packaging_mode: nextMode,
+      line_packaging_total: nextPkgInput,
+      stock_source: nextSource,
+      cost_price: stockInfo.costPrice,
+      stock_available: stockInfo.availableUnits,
+      unit_price: unitPrice,
+    };
+    setLines(copy);
+  };
+
+  const handleLinePackagingTotalChange = (idx: number, nextTotal: number | "") => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const { unitPrice } = recalculateLinePriceForPackaging({
+      baseUnitPrice: line.base_unit_price,
+      quantity: line.quantity,
+      packagingMode: line.packaging_mode,
+      linePackagingTotal: nextTotal,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      line_packaging_total: nextTotal,
+      unit_price: unitPrice,
+    };
+    setLines(copy);
+  };
+
+  const handleLineQtyChange = (idx: number, nextQty: number) => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const { unitPrice } = recalculateLinePriceForPackaging({
+      baseUnitPrice: line.base_unit_price,
+      quantity: nextQty,
+      packagingMode: line.packaging_mode,
+      linePackagingTotal: line.line_packaging_total,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      quantity: nextQty,
+      unit_price: unitPrice,
+    };
+    setLines(copy);
+  };
+
+  const handleLineUnitPriceChange = (idx: number, nextUnitPrice: number) => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const nextBase = deriveBaseUnitPriceFromOverride({
+      enteredUnitPrice: nextUnitPrice,
+      quantity: line.quantity,
+      packagingMode: line.packaging_mode,
+      linePackagingTotal: line.line_packaging_total,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      base_unit_price: nextBase,
+      unit_price: nextUnitPrice,
+    };
+    setLines(copy);
   };
 
   const removeLine = (idx: number) => {
@@ -367,16 +440,10 @@ export default function NewOrderPage() {
     setLines(lines.filter((_, i) => i !== idx));
   };
 
-  const productsSubtotal = lines.reduce(
+  const orderSubtotal = lines.reduce(
     (acc, l) => acc + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0),
     0
   );
-  const packagingSubtotal = computeGeneralPackagingCharge({
-    category: activeCategory,
-    takePackaging,
-    packagingCharge: packagingChargeInput,
-  });
-  const orderSubtotal = productsSubtotal + packagingSubtotal;
 
   const saveOrder = async (targetStatus: "draft" | "confirmed") => {
     if (!customer) {
@@ -397,12 +464,19 @@ export default function NewOrderPage() {
           customer_id: customer,
           status: targetStatus,
           notes: notes || null,
-          packaging_charge: packagingSubtotal,
+          packaging_charge: 0,
           items: lines.map((l) => ({
             product_variant_id: l.variant_id,
             quantity: l.quantity,
             unit_price: Number(l.unit_price) || 0,
             stock_source: l.stock_source,
+            line_packaging_total: recalculateLinePriceForPackaging({
+              baseUnitPrice: l.base_unit_price,
+              quantity: l.quantity,
+              packagingMode: l.packaging_mode,
+              linePackagingTotal: l.line_packaging_total,
+              customerCategory: activeCategory,
+            }).activePackagingTotal,
           })),
         }),
       });
@@ -612,11 +686,9 @@ export default function NewOrderPage() {
                             min="1"
                             step="any"
                             value={line.quantity}
-                            onChange={(e) => {
-                              const copy = [...lines];
-                              copy[idx].quantity = Number(e.target.value);
-                              setLines(copy);
-                            }}
+                            onChange={(e) =>
+                              handleLineQtyChange(idx, Number(e.target.value))
+                            }
                             className="w-full h-10 px-3 text-xs bg-white/90 rounded-full border border-black/10 text-neutral-900 text-center font-normal"
                           />
                         </div>
@@ -630,11 +702,9 @@ export default function NewOrderPage() {
                             min="0"
                             step="any"
                             value={line.unit_price}
-                            onChange={(e) => {
-                              const copy = [...lines];
-                              copy[idx].unit_price = Number(e.target.value);
-                              setLines(copy);
-                            }}
+                            onChange={(e) =>
+                              handleLineUnitPriceChange(idx, Number(e.target.value))
+                            }
                             className="w-full h-10 px-3 text-xs bg-white/90 rounded-full border border-black/10 text-neutral-900 text-right font-normal"
                           />
                         </div>
@@ -659,17 +729,25 @@ export default function NewOrderPage() {
                           </button>
                         </div>
 
-                        {/* Dynamic Ready-Made vs Bulk Tank Stock Selector + Availability */}
+                        {/* Dynamic Per-Row Packaging & Stock Source Selector */}
                         <div className="sm:col-span-12">
                           <LineStockSourceSelector
+                            lineKey={`order-line-${idx}`}
                             variant={lineVariant}
                             allVariants={allVariants}
                             customerCategory={activeCategory}
-                            takePackaging={takePackaging}
                             quantity={line.quantity}
                             stockSource={line.stock_source}
-                            costPrice={line.cost_price}
+                            packagingMode={line.packaging_mode}
+                            linePackagingTotal={line.line_packaging_total}
+                            baseCostPrice={line.cost_price}
                             unitPrice={line.unit_price}
+                            onChangeMode={(nextMode) =>
+                              handleLinePackagingModeChange(idx, nextMode)
+                            }
+                            onChangeLinePackagingTotal={(nextTotal) =>
+                              handleLinePackagingTotalChange(idx, nextTotal)
+                            }
                             onChangeSource={(nextSource) =>
                               handleLineStockSourceChange(idx, nextSource)
                             }
@@ -678,76 +756,6 @@ export default function NewOrderPage() {
                       </div>
                     );
                   })}
-
-                  {/* General Packaging Option at end of product list (Retailer & Reseller) */}
-                  {supportsGeneralPackaging(activeCategory) && (
-                    <div className="p-4 rounded-2xl bg-white/70 border border-white/85 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-medium text-neutral-900">
-                            Packaging Option (General — Whole Order)
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/5 text-neutral-700">
-                            {categoryMeta.label}
-                          </span>
-                        </div>
-                        <p className="text-[11px] font-light text-neutral-500 mt-0.5">
-                          {takePackaging
-                            ? "Enter manual packaging cost, or tick any line's ready-made stock box above if pre-packed."
-                            : "No packaging taken — draws loose from Bulk Tank & keeps ready-made packs intact."}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                        <div className="flex items-center gap-1 p-1 bg-neutral-100/90 rounded-full border border-black/5">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleGeneralPackaging(false)}
-                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
-                              !takePackaging
-                                ? "bg-black text-white font-medium"
-                                : "text-neutral-600 hover:text-black font-light"
-                            }`}
-                          >
-                            No Packaging
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleGeneralPackaging(true)}
-                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
-                              takePackaging
-                                ? "bg-black text-[#D7FF00] font-medium"
-                                : "text-neutral-600 hover:text-black font-light"
-                            }`}
-                          >
-                            With Packaging
-                          </button>
-                        </div>
-
-                        {takePackaging && (
-                          <div className="relative">
-                            <span className="absolute left-3 top-2.5 text-xs text-neutral-400 select-none">
-                              ₹
-                            </span>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              aria-label="General Packaging Cost"
-                              value={packagingChargeInput}
-                              onChange={(e) =>
-                                setPackagingChargeInput(
-                                  e.target.value === "" ? "" : Number(e.target.value)
-                                )
-                              }
-                              placeholder="Packaging cost"
-                              className="w-36 h-9 pl-6 pr-3 text-xs bg-white rounded-full border border-black/15 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 

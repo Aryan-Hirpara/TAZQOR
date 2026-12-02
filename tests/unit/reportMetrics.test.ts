@@ -212,4 +212,46 @@ describe("financial report metrics and inventory reconciliation", () => {
     expect(normalizeReportCityName("")).toBe("Unspecified");
     expect(formatProductVariantLabel(null, null)).toBe("Product");
   });
+
+  it("prioritizes allocation cost_per_unit over batch cost_per_unit for pass-through bulk packaging COGS", () => {
+    const metrics = computeFinancialReportMetrics({
+      invoices: [
+        {
+          id: "inv-bulk-pkg",
+          status: "finalized",
+          grand_total: 152, // 2 x (Rs 62 base + Rs 14 pkg) = Rs 152
+          invoice_items: [
+            {
+              id: "ii-1",
+              product_variant_id: "v-1l",
+              quantity: 2,
+              line_total: 152,
+              product_variants: {
+                id: "v-1l",
+                pack_size: "1L",
+                cost_price: 50.3,
+                products: { id: "p-ll", name: "Laundry Liquid" },
+              },
+              invoice_item_batches: [
+                {
+                  quantity_allocated: 2, // 2 L from bulk tank
+                  cost_per_unit: 60.8, // 46.80/L + (28 / 2 L) pass-through pkg
+                  batches: { cost_per_unit: 46.8 },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      expenses: [],
+      payments: [],
+      orders: [],
+      stockMovements: [],
+      catalogVariants: [],
+    });
+
+    // COGS = 2 * 60.80 = 121.60; Sales = 152; Profit = 30.40 (= 2 * (62 - 46.80), zero profit/loss on Rs 28 pkg!)
+    expect(metrics.totalCogs).toBeCloseTo(121.6, 2);
+    expect(metrics.grossProfit).toBeCloseTo(30.4, 2);
+  });
 });

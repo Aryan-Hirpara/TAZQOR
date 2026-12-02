@@ -8,16 +8,19 @@ import {
 } from "@/lib/calculations/money";
 
 export type StockDeductionSource = "auto" | "ready_made" | "bulk";
+export type LinePackagingMode = "loose" | "ready_made" | "fresh_bulk";
 
 const PACKAGING_NOTES_PREFIX_RE =
   /^\[Packaging:\s*([0-9]+(?:\.[0-9]+)?)\](?:\r?\n([\s\S]*))?$/i;
 const STOCK_SOURCE_NOTES_PREFIX_RE =
   /^\[StockSource:\s*(\{[^\n\r]*\})\](?:\r?\n([\s\S]*))?$/i;
+const LINE_PKG_NOTES_PREFIX_RE =
+  /^\[LinePkg:\s*(\{[^\n\r]*\})\](?:\r?\n([\s\S]*))?$/i;
 
 /**
  * Computes the single general packaging charge for an order or invoice.
- * Applies only to Retailer & Reseller customers when packaging is taken;
- * Wholesalers already have packaging included in package prices.
+ * Retained for legacy order/invoice compatibility; new per-row packaging folds
+ * directly into each item's unit price.
  */
 export function computeGeneralPackagingCharge(input: {
   category: CustomerCategory;
@@ -35,19 +38,21 @@ export function computeGeneralPackagingCharge(input: {
 }
 
 /**
- * Parses leading `[Packaging: ...]` and `[StockSource: ...]` metadata headers
- * from order/invoice notes while preserving clean user-facing text.
+ * Parses leading `[Packaging: ...]`, `[StockSource: ...]`, and `[LinePkg: ...]`
+ * metadata headers from order/invoice notes while preserving clean user-facing text.
  */
 export function parseOrderDocumentMetadata(rawNotes: string | null | undefined): {
   packagingCharge: number;
   stockSources: Record<string, StockDeductionSource>;
+  linePackagingTotals: Record<string, number>;
   cleanNotes: string | undefined;
 } {
   let remaining = typeof rawNotes === "string" ? rawNotes.trim() : "";
   let packagingCharge = 0;
   const stockSources: Record<string, StockDeductionSource> = {};
+  const linePackagingTotals: Record<string, number> = {};
 
-  for (let i = 0; i < 4 && remaining; i++) {
+  for (let i = 0; i < 8 && remaining; i++) {
     const pkgMatch = remaining.match(PACKAGING_NOTES_PREFIX_RE);
     if (pkgMatch) {
       const charge = Number(pkgMatch[1]);
@@ -76,12 +81,32 @@ export function parseOrderDocumentMetadata(rawNotes: string | null | undefined):
       continue;
     }
 
+    const linePkgMatch = remaining.match(LINE_PKG_NOTES_PREFIX_RE);
+    if (linePkgMatch) {
+      try {
+        const parsed = JSON.parse(linePkgMatch[1]);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed)) {
+            const num = Number(v);
+            if (Number.isFinite(num) && num > 0) {
+              linePackagingTotals[k] = round2(num);
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed metadata block
+      }
+      remaining = (linePkgMatch[2] || "").trim();
+      continue;
+    }
+
     break;
   }
 
   return {
     packagingCharge,
     stockSources,
+    linePackagingTotals,
     cleanNotes: remaining || undefined,
   };
 }
@@ -105,6 +130,66 @@ export function resolveLineStockSource(
 }
 
 /**
+ * Resolves the manual pass-through packaging total (in Rs) for a specific line item.
+ */
+export function resolveLinePackagingTotal(
+  linePackagingTotals: Record<string, number> | null | undefined,
+  itemId: string,
+  index: number,
+  variantId: string
+): number {
+  if (!linePackagingTotals) return 0;
+  const raw =
+    linePackagingTotals[itemId] ??
+    linePackagingTotals[`#${index}:${variantId}`] ??
+    linePackagingTotals[variantId];
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? round2(parsed) : 0;
+}
+
+/**
+ * Folds per-row total packaging cost directly into Unit Selling Price so bills
+ * show only `Qty x Unit Price` without a separate packaging charge row.
+ */
+export function computeUnitPriceWithLinePackaging(
+  baseUnitPrice: number,
+  quantity: number,
+  linePackagingTotal: number
+): number {
+  const base = Number(baseUnitPrice) || 0;
+  const qty = Number(quantity) || 0;
+  const pkg = Number(linePackagingTotal) || 0;
+  if (qty <= 0 || pkg <= 0) {
+    return round2(base);
+  }
+  return round2(base + pkg / qty);
+}
+
+/**
+ * Computes effective COGS `cost_per_unit` for an allocated batch row.
+ * - Ready-made batches already carry packed unit cost (no double-counting).
+ * - Bulk tank allocations add `linePackagingTotal / totalBulkAllocatedQtyForLine`
+ *   so pass-through bottle/pouch expenses flow cleanly into Dashboard & Reports COGS.
+ */
+export function computeEffectiveAllocUnitCost(input: {
+  batchCostPerUnit: number | string | null | undefined;
+  linePackagingTotal: number | string | null | undefined;
+  totalAllocatedQtyForLine: number | string | null | undefined;
+  isFromReadyMadeBatch: boolean;
+}): number {
+  const baseBatchCost = Number(input.batchCostPerUnit) || 0;
+  if (input.isFromReadyMadeBatch) {
+    return round2(baseBatchCost);
+  }
+  const pkgTotal = Number(input.linePackagingTotal) || 0;
+  const allocQty = Number(input.totalAllocatedQtyForLine) || 0;
+  if (pkgTotal <= 0 || allocQty <= 0) {
+    return round2(baseBatchCost);
+  }
+  return round2(baseBatchCost + pkgTotal / allocQty);
+}
+
+/**
  * Parses an optional `[Packaging: amount]` metadata prefix from order/invoice notes,
  * returning both the numeric packaging charge and user-facing clean notes.
  */
@@ -117,12 +202,13 @@ export function parsePackagingChargeAndNotes(rawNotes: string | null | undefined
 }
 
 /**
- * Encodes optional general packaging charge and explicit per-line stock sources
- * in clean metadata headers without exposing internal tags to users.
+ * Encodes optional general packaging charge, explicit per-line stock sources, and
+ * per-line manual packaging totals in clean metadata headers.
  */
 export function formatDocumentNotes(input: {
   packagingCharge?: number;
   stockSources?: Record<string, StockDeductionSource>;
+  linePackagingTotals?: Record<string, number>;
   rawNotes?: string | null | undefined;
 }): string | null {
   const { cleanNotes } = parseOrderDocumentMetadata(input.rawNotes);
@@ -146,6 +232,19 @@ export function formatDocumentNotes(input: {
     headers.push(`[StockSource: ${JSON.stringify(sanitizedSources)}]`);
   }
 
+  const sanitizedLinePkg: Record<string, number> = {};
+  if (input.linePackagingTotals) {
+    for (const [k, v] of Object.entries(input.linePackagingTotals)) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num > 0) {
+        sanitizedLinePkg[k] = round2(num);
+      }
+    }
+  }
+  if (Object.keys(sanitizedLinePkg).length > 0) {
+    headers.push(`[LinePkg: ${JSON.stringify(sanitizedLinePkg)}]`);
+  }
+
   if (headers.length === 0) {
     return cleanNotes || null;
   }
@@ -161,10 +260,11 @@ export function formatNotesWithPackaging(
   packagingCharge: number,
   rawNotes: string | null | undefined
 ): string | null {
-  const { stockSources, cleanNotes } = parseOrderDocumentMetadata(rawNotes);
+  const { stockSources, linePackagingTotals, cleanNotes } = parseOrderDocumentMetadata(rawNotes);
   return formatDocumentNotes({
     packagingCharge,
     stockSources,
+    linePackagingTotals,
     rawNotes: cleanNotes,
   });
 }
@@ -250,5 +350,120 @@ export function applyPackagingChargeToInvoiceTotals(
     rawTotal: paiseToRupees(rawTotalPaise),
     roundOff: paiseToRupees(roundOffPaise),
     grandTotal: paiseToRupees(grandTotalPaise),
+  };
+}
+
+/**
+ * Resolves active row packaging and recalculated Unit Selling Price for Retailer/Reseller lines.
+ * Wholesaler lines and `loose` lines always contribute 0 extra packaging.
+ */
+export function recalculateLinePriceForPackaging(input: {
+  baseUnitPrice: number;
+  quantity: number;
+  packagingMode: LinePackagingMode;
+  linePackagingTotal: number | "";
+  customerCategory: CustomerCategory;
+}): {
+  activePackagingTotal: number;
+  unitPrice: number;
+} {
+  if (
+    !supportsGeneralPackaging(input.customerCategory) ||
+    input.packagingMode === "loose"
+  ) {
+    return {
+      activePackagingTotal: 0,
+      unitPrice: round2(Number(input.baseUnitPrice) || 0),
+    };
+  }
+  const rawPkg = Number(input.linePackagingTotal);
+  const activePackagingTotal =
+    Number.isFinite(rawPkg) && rawPkg > 0 ? round2(rawPkg) : 0;
+  return {
+    activePackagingTotal,
+    unitPrice: computeUnitPriceWithLinePackaging(
+      input.baseUnitPrice,
+      input.quantity,
+      activePackagingTotal
+    ),
+  };
+}
+
+/**
+ * Back-computes the underlying loose base unit price when a user manually overrides Price/Pack
+ * on a row that currently includes per-row pass-through packaging.
+ */
+export function deriveBaseUnitPriceFromOverride(input: {
+  enteredUnitPrice: number;
+  quantity: number;
+  packagingMode: LinePackagingMode;
+  linePackagingTotal: number | "";
+  customerCategory: CustomerCategory;
+}): number {
+  const entered = Number(input.enteredUnitPrice) || 0;
+  const qty = Number(input.quantity) || 0;
+  if (
+    !supportsGeneralPackaging(input.customerCategory) ||
+    input.packagingMode === "loose" ||
+    qty <= 0
+  ) {
+    return round2(Math.max(0, entered));
+  }
+  const rawPkg = Number(input.linePackagingTotal);
+  if (!Number.isFinite(rawPkg) || rawPkg <= 0) {
+    return round2(Math.max(0, entered));
+  }
+  return round2(Math.max(0, entered - rawPkg / qty));
+}
+
+/**
+ * Reconstructs `packagingMode`, `linePackagingTotal`, and `baseUnitPrice` when loading an
+ * existing Order into the Invoice creation screen.
+ */
+export function resolveLoadedLinePackaging(input: {
+  linePackagingTotals: Record<string, number> | null | undefined;
+  itemId: string;
+  index: number;
+  variantId: string;
+  resolvedStockSource: StockDeductionSource;
+  savedUnitPrice: number;
+  quantity: number;
+  customerCategory: CustomerCategory;
+  canUseBulk: boolean;
+}): {
+  packagingMode: LinePackagingMode;
+  linePackagingTotal: number | "";
+  baseUnitPrice: number;
+  unitPrice: number;
+} {
+  const savedPrice = round2(Number(input.savedUnitPrice) || 0);
+  const qty = Number(input.quantity) || 0;
+  if (!supportsGeneralPackaging(input.customerCategory) || !input.canUseBulk) {
+    return {
+      packagingMode: "loose",
+      linePackagingTotal: "",
+      baseUnitPrice: savedPrice,
+      unitPrice: savedPrice,
+    };
+  }
+  const pkg = resolveLinePackagingTotal(
+    input.linePackagingTotals,
+    input.itemId,
+    input.index,
+    input.variantId
+  );
+  const packagingMode: LinePackagingMode =
+    input.resolvedStockSource === "ready_made"
+      ? "ready_made"
+      : pkg > 0
+      ? "fresh_bulk"
+      : "loose";
+  const baseUnitPrice =
+    pkg > 0 && qty > 0 ? round2(Math.max(0, savedPrice - pkg / qty)) : savedPrice;
+  return {
+    packagingMode,
+    linePackagingTotal: pkg > 0 ? pkg : "",
+    baseUnitPrice,
+    unitPrice: savedPrice,
   };
 }

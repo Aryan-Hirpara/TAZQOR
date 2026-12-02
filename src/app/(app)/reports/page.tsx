@@ -92,7 +92,7 @@ export default function ReportsPage() {
           supabase
             .from("invoices")
             .select(
-              "id, grand_total, status, invoice_date, created_at, customers(name, city), invoice_items(id, product_variant_id, description, quantity, line_total, product_variants(id, name, pack_size, sku, cost_price, products(id, name, image_url)), invoice_item_batches(quantity_allocated, batches(cost_per_unit)))"
+              "id, grand_total, status, invoice_date, created_at, customers(name, city), invoice_items(id, product_variant_id, description, quantity, line_total, product_variants(id, name, pack_size, sku, cost_price, products(id, name, image_url)), invoice_item_batches(quantity_allocated, cost_per_unit, batches(cost_per_unit)))"
             )
             .eq("business_id", BUSINESS_ID)
             .gte("invoice_date", startDate)

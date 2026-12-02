@@ -34,14 +34,15 @@ import {
   getCategoryVariantSellingPrice,
   getLineStockAndCostForSource,
   resolveDefaultLineStockSource,
-  supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
 import {
-  applyPackagingChargeToInvoiceTotals,
-  computeGeneralPackagingCharge,
+  deriveBaseUnitPriceFromOverride,
   formatDocumentNotes,
+  type LinePackagingMode,
   parseOrderDocumentMetadata,
+  recalculateLinePriceForPackaging,
   resolveLineStockSource,
+  resolveLoadedLinePackaging,
   type StockDeductionSource,
 } from "@/lib/orders/order-packaging";
 import { LineStockSourceSelector } from "@/components/orders/LineStockSourceSelector";
@@ -58,8 +59,11 @@ interface VariantOption extends CategoryVariantLike {
 
 interface BillLineItem extends VariantOption {
   quantity: number;
+  base_unit_price: number;
   discount_percent: number;
   stock_source: StockDeductionSource;
+  packaging_mode: LinePackagingMode;
+  line_packaging_total: number | "";
 }
 
 function getDefaultDates() {
@@ -105,8 +109,6 @@ function NewInvoiceForm() {
   const [isInterState, setIsInterState] = useState(false);
   const [roundOffEnabled, setRoundOffEnabled] = useState(true);
   const [notes, setNotes] = useState("");
-  const [takePackaging, setTakePackaging] = useState(false);
-  const [packagingChargeInput, setPackagingChargeInput] = useState<number | "">("");
   const [paymentStatus, setPaymentStatus] = useState<"unpaid" | "paid">("unpaid");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [paymentAmountOverride, setPaymentAmountOverride] = useState<string | null>(null);
@@ -202,14 +204,7 @@ function NewInvoiceForm() {
             setSourceOrderId(ord.id);
             const ordCustCat: CustomerCategory =
               custs.find((c) => c.id === ord.customer_id)?.type || "retailer";
-            const { packagingCharge, stockSources } = parseOrderDocumentMetadata(ord.notes);
-            if (packagingCharge > 0 && supportsGeneralPackaging(ordCustCat)) {
-              setTakePackaging(true);
-              setPackagingChargeInput(packagingCharge);
-            } else {
-              setTakePackaging(false);
-              setPackagingChargeInput("");
-            }
+            const { linePackagingTotals, stockSources } = parseOrderDocumentMetadata(ord.notes);
 
             const loadedLines: BillLineItem[] = (ord.order_items || [])
               .map((it: any, idx: number) => {
@@ -235,14 +230,35 @@ function NewInvoiceForm() {
                   customerCategory: ordCustCat,
                   stockSource: resolvedSrc,
                 });
+                const canUseBulk =
+                  !matched.is_combo &&
+                  stockInfo.avail.packLiters !== null &&
+                  stockInfo.avail.packLiters > 0 &&
+                  (stockInfo.avail.hasBulkTank || stockInfo.avail.isPouchVariant);
+                const loadedQty = Number(it.quantity) || 1;
+                const loadedPkgState = resolveLoadedLinePackaging({
+                  linePackagingTotals,
+                  itemId: it.id,
+                  index: idx,
+                  variantId: it.product_variant_id,
+                  resolvedStockSource: resolvedSrc,
+                  savedUnitPrice:
+                    Number(it.unit_price) || getCategoryVariantSellingPrice(matched, ordCustCat),
+                  quantity: loadedQty,
+                  customerCategory: ordCustCat,
+                  canUseBulk,
+                });
                 return {
                   ...matched,
-                  quantity: Number(it.quantity) || 1,
-                  unit_price: Number(it.unit_price) || matched.unit_price,
+                  quantity: loadedQty,
+                  base_unit_price: loadedPkgState.baseUnitPrice,
+                  unit_price: loadedPkgState.unitPrice,
                   cost_price: stockInfo.costPrice,
                   stock_on_hand: stockInfo.availableUnits,
                   discount_percent: 0,
                   stock_source: resolvedSrc,
+                  packaging_mode: loadedPkgState.packagingMode,
+                  line_packaging_total: loadedPkgState.linePackagingTotal,
                 };
               })
               .filter(Boolean) as BillLineItem[];
@@ -276,15 +292,19 @@ function NewInvoiceForm() {
             customerCategory: initialCat,
             stockSource: defaultSrc,
           });
+          const basePrice = getCategoryVariantSellingPrice(first, initialCat);
           setLines([
             {
               ...first,
               cost_price: stockInfo.costPrice,
               stock_on_hand: stockInfo.availableUnits,
-              unit_price: getCategoryVariantSellingPrice(first, initialCat),
+              base_unit_price: basePrice,
+              unit_price: basePrice,
               quantity: 1,
               discount_percent: 0,
               stock_source: defaultSrc,
+              packaging_mode: "loose",
+              line_packaging_total: "",
             },
           ]);
         }
@@ -327,7 +347,7 @@ function NewInvoiceForm() {
       toast.error("This order has no line items.");
       return;
     }
-    const { packagingCharge, stockSources } = parseOrderDocumentMetadata(ord.notes);
+    const { linePackagingTotals, stockSources } = parseOrderDocumentMetadata(ord.notes);
     const newLines: BillLineItem[] = items
       .map((it: any, idx: number) => {
         const matched = variants.find((v) => v.variant_id === it.product_variant_id);
@@ -352,14 +372,35 @@ function NewInvoiceForm() {
           customerCategory: activeCategory,
           stockSource: resolvedSrc,
         });
+        const canUseBulk =
+          !matched.is_combo &&
+          stockInfo.avail.packLiters !== null &&
+          stockInfo.avail.packLiters > 0 &&
+          (stockInfo.avail.hasBulkTank || stockInfo.avail.isPouchVariant);
+        const loadedQty = Number(it.quantity) || 1;
+        const loadedPkgState = resolveLoadedLinePackaging({
+          linePackagingTotals,
+          itemId: it.id,
+          index: idx,
+          variantId: it.product_variant_id,
+          resolvedStockSource: resolvedSrc,
+          savedUnitPrice:
+            Number(it.unit_price) || getCategoryVariantSellingPrice(matched, activeCategory),
+          quantity: loadedQty,
+          customerCategory: activeCategory,
+          canUseBulk,
+        });
         return {
           ...matched,
-          quantity: Number(it.quantity) || 1,
-          unit_price: Number(it.unit_price) || matched.unit_price,
+          quantity: loadedQty,
+          base_unit_price: loadedPkgState.baseUnitPrice,
+          unit_price: loadedPkgState.unitPrice,
           cost_price: stockInfo.costPrice,
           stock_on_hand: stockInfo.availableUnits,
           discount_percent: 0,
           stock_source: resolvedSrc,
+          packaging_mode: loadedPkgState.packagingMode,
+          line_packaging_total: loadedPkgState.linePackagingTotal,
         };
       })
       .filter(Boolean) as BillLineItem[];
@@ -367,13 +408,6 @@ function NewInvoiceForm() {
     if (newLines.length === 0) {
       toast.error("Products from this order are no longer active in catalog.");
       return;
-    }
-    if (packagingCharge > 0 && supportsGeneralPackaging(activeCategory)) {
-      setTakePackaging(true);
-      setPackagingChargeInput(packagingCharge);
-    } else {
-      setTakePackaging(false);
-      setPackagingChargeInput("");
     }
     setSourceOrderId(ord.id);
     setLines(newLines);
@@ -384,10 +418,6 @@ function NewInvoiceForm() {
     setCustomer(newCustId);
     const nextCust = customerList.find((c) => c.id === newCustId);
     const nextCat: CustomerCategory = nextCust?.type || "retailer";
-    if (!supportsGeneralPackaging(nextCat)) {
-      setTakePackaging(false);
-      setPackagingChargeInput("");
-    }
     const nextEligible = filterVariantsForCustomerCategory(variants, nextCat);
     if (nextEligible.length === 0) {
       setLines([]);
@@ -409,13 +439,17 @@ function NewInvoiceForm() {
           customerCategory: nextCat,
           stockSource: defaultSrc,
         });
+        const basePrice = getCategoryVariantSellingPrice(matched, nextCat);
         return {
           ...line,
           ...matched,
           cost_price: stockInfo.costPrice,
           stock_on_hand: stockInfo.availableUnits,
-          unit_price: getCategoryVariantSellingPrice(matched, nextCat),
+          base_unit_price: basePrice,
+          unit_price: basePrice,
           stock_source: defaultSrc,
+          packaging_mode: "loose",
+          line_packaging_total: "",
         };
       })
     );
@@ -435,14 +469,18 @@ function NewInvoiceForm() {
       customerCategory: activeCategory,
       stockSource: defaultSrc,
     });
+    const basePrice = getCategoryVariantSellingPrice(match, activeCategory);
     const copy = [...lines];
     copy[idx] = {
       ...copy[idx],
       ...match,
       cost_price: stockInfo.costPrice,
       stock_on_hand: stockInfo.availableUnits,
-      unit_price: getCategoryVariantSellingPrice(match, activeCategory),
+      base_unit_price: basePrice,
+      unit_price: basePrice,
       stock_source: defaultSrc,
+      packaging_mode: "loose",
+      line_packaging_total: "",
     };
     setLines(copy);
   };
@@ -467,45 +505,92 @@ function NewInvoiceForm() {
     setLines(copy);
   };
 
-  const handleToggleGeneralPackaging = (nextTake: boolean) => {
-    setTakePackaging(nextTake);
-    if (!nextTake) {
-      setPackagingChargeInput("");
-      setLines((prev) =>
-        prev.map((line) => {
-          const match = variants.find((v) => v.variant_id === line.variant_id);
-          if (!match) return line;
-          const revertedSrc = resolveDefaultLineStockSource({
-            variant: match,
-            allCatalogVariants: variants,
-            customerCategory: activeCategory,
-          });
-          const stockInfo = getLineStockAndCostForSource({
-            variant: match,
-            allCatalogVariants: variants,
-            customerCategory: activeCategory,
-            stockSource: revertedSrc,
-          });
-          return {
-            ...line,
-            stock_source: revertedSrc,
-            cost_price: stockInfo.costPrice,
-            stock_on_hand: stockInfo.availableUnits,
-          };
-        })
-      );
-    }
+  const handleLinePackagingModeChange = (idx: number, nextMode: LinePackagingMode) => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const match = variants.find((v) => v.variant_id === line.variant_id);
+    if (!match) return;
+    const nextSource: StockDeductionSource =
+      nextMode === "ready_made" ? "ready_made" : "bulk";
+    const stockInfo = getLineStockAndCostForSource({
+      variant: match,
+      allCatalogVariants: variants,
+      customerCategory: activeCategory,
+      stockSource: nextSource,
+    });
+    const nextPkgInput = nextMode === "loose" ? "" : line.line_packaging_total;
+    const { unitPrice } = recalculateLinePriceForPackaging({
+      baseUnitPrice: line.base_unit_price,
+      quantity: line.quantity,
+      packagingMode: nextMode,
+      linePackagingTotal: nextPkgInput,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      packaging_mode: nextMode,
+      line_packaging_total: nextPkgInput,
+      stock_source: nextSource,
+      cost_price: stockInfo.costPrice,
+      stock_on_hand: stockInfo.availableUnits,
+      unit_price: unitPrice,
+    };
+    setLines(copy);
   };
 
-  const effectivePackagingCharge = useMemo(
-    () =>
-      computeGeneralPackagingCharge({
-        category: activeCategory,
-        takePackaging,
-        packagingCharge: packagingChargeInput,
-      }),
-    [activeCategory, takePackaging, packagingChargeInput]
-  );
+  const handleLinePackagingTotalChange = (idx: number, nextTotal: number | "") => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const { unitPrice } = recalculateLinePriceForPackaging({
+      baseUnitPrice: line.base_unit_price,
+      quantity: line.quantity,
+      packagingMode: line.packaging_mode,
+      linePackagingTotal: nextTotal,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      line_packaging_total: nextTotal,
+      unit_price: unitPrice,
+    };
+    setLines(copy);
+  };
+
+  const handleLineQtyChange = (idx: number, nextQty: number) => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const { unitPrice } = recalculateLinePriceForPackaging({
+      baseUnitPrice: line.base_unit_price,
+      quantity: nextQty,
+      packagingMode: line.packaging_mode,
+      linePackagingTotal: line.line_packaging_total,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      quantity: nextQty,
+      unit_price: unitPrice,
+    };
+    setLines(copy);
+  };
+
+  const handleLineUnitPriceChange = (idx: number, nextUnitPrice: number) => {
+    const copy = [...lines];
+    const line = copy[idx];
+    const nextBase = deriveBaseUnitPriceFromOverride({
+      enteredUnitPrice: nextUnitPrice,
+      quantity: line.quantity,
+      packagingMode: line.packaging_mode,
+      linePackagingTotal: line.line_packaging_total,
+      customerCategory: activeCategory,
+    });
+    copy[idx] = {
+      ...line,
+      base_unit_price: nextBase,
+      unit_price: nextUnitPrice,
+    };
+    setLines(copy);
+  };
 
   const calculationInputs: LineItemCalculationInput[] = useMemo(() => {
     return lines.map((l) => ({
@@ -518,17 +603,9 @@ function NewInvoiceForm() {
     }));
   }, [lines, mode, isInterState]);
 
-  const itemTotals = useMemo(() => {
+  const invoiceTotals = useMemo(() => {
     return calculateInvoice(calculationInputs, roundOffEnabled);
   }, [calculationInputs, roundOffEnabled]);
-
-  const invoiceTotals = useMemo(() => {
-    return applyPackagingChargeToInvoiceTotals(
-      itemTotals,
-      effectivePackagingCharge,
-      roundOffEnabled
-    );
-  }, [itemTotals, effectivePackagingCharge, roundOffEnabled]);
 
   const addLine = () => {
     if (eligibleVariants.length === 0) {
@@ -547,16 +624,20 @@ function NewInvoiceForm() {
       customerCategory: activeCategory,
       stockSource: defaultSrc,
     });
+    const basePrice = getCategoryVariantSellingPrice(nextVariant, activeCategory);
     setLines([
       ...lines,
       {
         ...nextVariant,
         cost_price: stockInfo.costPrice,
         stock_on_hand: stockInfo.availableUnits,
-        unit_price: getCategoryVariantSellingPrice(nextVariant, activeCategory),
+        base_unit_price: basePrice,
+        unit_price: basePrice,
         quantity: 1,
         discount_percent: 0,
         stock_source: defaultSrc,
+        packaging_mode: "loose",
+        line_packaging_total: "",
       },
     ]);
   };
@@ -632,7 +713,7 @@ function NewInvoiceForm() {
           grand_total: invoiceTotals.grandTotal,
           status: "draft",
           notes: formatDocumentNotes({
-            packagingCharge: effectivePackagingCharge,
+            packagingCharge: 0,
             rawNotes: notes,
           }),
         })
@@ -675,23 +756,40 @@ function NewInvoiceForm() {
       }
 
       const stockSourcesMap: Record<string, StockDeductionSource> = {};
+      const linePackagingMap: Record<string, number> = {};
       (insertedInvItems || []).forEach(
         (row: { id: string; product_variant_id: string }, idx: number) => {
-          const src = lines[idx]?.stock_source;
-          if (src === "ready_made" || src === "bulk") {
-            stockSourcesMap[row.id] = src;
-            stockSourcesMap[`#${idx}:${row.product_variant_id}`] = src;
+          const line = lines[idx];
+          if (!line) return;
+          if (line.stock_source === "ready_made" || line.stock_source === "bulk") {
+            stockSourcesMap[row.id] = line.stock_source;
+            stockSourcesMap[`#${idx}:${row.product_variant_id}`] = line.stock_source;
+          }
+          const { activePackagingTotal } = recalculateLinePriceForPackaging({
+            baseUnitPrice: line.base_unit_price,
+            quantity: line.quantity,
+            packagingMode: line.packaging_mode,
+            linePackagingTotal: line.line_packaging_total,
+            customerCategory: activeCategory,
+          });
+          if (activePackagingTotal > 0) {
+            linePackagingMap[row.id] = activePackagingTotal;
+            linePackagingMap[`#${idx}:${row.product_variant_id}`] = activePackagingTotal;
           }
         }
       );
 
-      if (Object.keys(stockSourcesMap).length > 0) {
+      if (
+        Object.keys(stockSourcesMap).length > 0 ||
+        Object.keys(linePackagingMap).length > 0
+      ) {
         await supabase
           .from("invoices")
           .update({
             notes: formatDocumentNotes({
-              packagingCharge: effectivePackagingCharge,
+              packagingCharge: 0,
               stockSources: stockSourcesMap,
+              linePackagingTotals: linePackagingMap,
               rawNotes: notes,
             }),
           })
@@ -1064,11 +1162,9 @@ function NewInvoiceForm() {
                               min="1"
                               step="any"
                               value={line.quantity}
-                              onChange={(e) => {
-                                const copy = [...lines];
-                                copy[idx].quantity = Number(e.target.value);
-                                setLines(copy);
-                              }}
+                              onChange={(e) =>
+                                handleLineQtyChange(idx, Number(e.target.value))
+                              }
                               className="w-full h-10 px-3 text-xs bg-white/95 rounded-full border border-neutral-200 text-neutral-900"
                             />
                           </div>
@@ -1082,11 +1178,9 @@ function NewInvoiceForm() {
                               min="0"
                               step="any"
                               value={line.unit_price}
-                              onChange={(e) => {
-                                const copy = [...lines];
-                                copy[idx].unit_price = Number(e.target.value);
-                                setLines(copy);
-                              }}
+                              onChange={(e) =>
+                                handleLineUnitPriceChange(idx, Number(e.target.value))
+                              }
                               className="w-full h-10 px-3 text-xs bg-white/95 rounded-full border border-neutral-200 text-neutral-900"
                             />
                           </div>
@@ -1130,14 +1224,22 @@ function NewInvoiceForm() {
 
                         <div className="pt-2 border-t border-neutral-200/60">
                           <LineStockSourceSelector
+                            lineKey={`invoice-line-${idx}`}
                             variant={lineVariant}
                             allVariants={variants}
                             customerCategory={activeCategory}
-                            takePackaging={takePackaging}
                             quantity={line.quantity}
                             stockSource={line.stock_source}
-                            costPrice={line.cost_price}
+                            packagingMode={line.packaging_mode}
+                            linePackagingTotal={line.line_packaging_total}
+                            baseCostPrice={line.cost_price}
                             unitPrice={line.unit_price}
+                            onChangeMode={(nextMode) =>
+                              handleLinePackagingModeChange(idx, nextMode)
+                            }
+                            onChangeLinePackagingTotal={(nextTotal) =>
+                              handleLinePackagingTotalChange(idx, nextTotal)
+                            }
                             onChangeSource={(nextSource) =>
                               handleLineStockSourceChange(idx, nextSource)
                             }
@@ -1187,76 +1289,6 @@ function NewInvoiceForm() {
                       </div>
                     );
                   })}
-
-                  {/* General Packaging Option at end of product list (Retailer & Reseller) */}
-                  {supportsGeneralPackaging(activeCategory) && (
-                    <div className="p-4 rounded-2xl bg-white/75 border border-white/85 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-medium text-neutral-900">
-                            Packaging Option (General — Whole Bill)
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/5 text-neutral-700">
-                            {CUSTOMER_CATEGORY_META[activeCategory].label}
-                          </span>
-                        </div>
-                        <p className="text-[11px] font-light text-neutral-500 mt-0.5">
-                          {takePackaging
-                            ? "Enter manual packaging cost, or tick any line's ready-made stock box above if pre-packed."
-                            : "No packaging taken — draws loose from Bulk Tank & keeps ready-made packs intact."}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                        <div className="flex items-center gap-1 p-1 bg-neutral-100/90 rounded-full border border-black/5">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleGeneralPackaging(false)}
-                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
-                              !takePackaging
-                                ? "bg-black text-white font-medium"
-                                : "text-neutral-600 hover:text-black font-light"
-                            }`}
-                          >
-                            No Packaging
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleGeneralPackaging(true)}
-                            className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
-                              takePackaging
-                                ? "bg-black text-[#D7FF00] font-medium"
-                                : "text-neutral-600 hover:text-black font-light"
-                            }`}
-                          >
-                            With Packaging
-                          </button>
-                        </div>
-
-                        {takePackaging && (
-                          <div className="relative">
-                            <span className="absolute left-3 top-2.5 text-xs text-neutral-400 select-none">
-                              ₹
-                            </span>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              aria-label="General Packaging Cost"
-                              value={packagingChargeInput}
-                              onChange={(e) =>
-                                setPackagingChargeInput(
-                                  e.target.value === "" ? "" : Number(e.target.value)
-                                )
-                              }
-                              placeholder="Packaging cost"
-                              className="w-36 h-9 pl-6 pr-3 text-xs bg-white rounded-full border border-black/15 text-neutral-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -1395,11 +1427,9 @@ function NewInvoiceForm() {
 
                 <div className="w-full sm:w-72 bg-white/70 p-4 rounded-2xl border border-white/80 space-y-2.5 text-xs">
                   <div className="flex justify-between text-neutral-600">
-                    <span>
-                      {invoiceTotals.packagingCharge > 0 ? "Products Subtotal:" : "Taxable Subtotal:"}
-                    </span>
+                    <span>Taxable Subtotal:</span>
                     <span className="font-semibold text-neutral-900">
-                      {formatINR(invoiceTotals.productsSubtotal)}
+                      {formatINR(invoiceTotals.subtotal)}
                     </span>
                   </div>
 
@@ -1436,15 +1466,6 @@ function NewInvoiceForm() {
                         </span>
                       </div>
                     )
-                  )}
-
-                  {invoiceTotals.packagingCharge > 0 && (
-                    <div className="flex justify-between text-neutral-700">
-                      <span>General Packaging:</span>
-                      <span className="font-semibold text-neutral-900">
-                        +{formatINR(invoiceTotals.packagingCharge)}
-                      </span>
-                    </div>
                   )}
 
                   {roundOffEnabled && (

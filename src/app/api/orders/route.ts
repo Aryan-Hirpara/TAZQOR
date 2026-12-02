@@ -10,6 +10,7 @@ interface OrderLineInput {
   quantity: number;
   unit_price: number;
   stock_source?: StockDeductionSource;
+  line_packaging_total?: number;
 }
 
 export async function POST(request: NextRequest) {
@@ -136,18 +137,26 @@ export async function POST(request: NextRequest) {
     }
 
     const stockSources: Record<string, StockDeductionSource> = {};
+    const linePackagingTotals: Record<string, number> = {};
     (insertedItems || []).forEach((row: { id: string; product_variant_id: string }, idx: number) => {
       const src = rawItems[idx]?.stock_source;
       if (src === "ready_made" || src === "bulk") {
         stockSources[row.id] = src;
         stockSources[`#${idx}:${row.product_variant_id}`] = src;
       }
+      const linePkg = Number(rawItems[idx]?.line_packaging_total);
+      if (Number.isFinite(linePkg) && linePkg > 0) {
+        const roundedPkg = Math.round(linePkg * 100) / 100;
+        linePackagingTotals[row.id] = roundedPkg;
+        linePackagingTotals[`#${idx}:${row.product_variant_id}`] = roundedPkg;
+      }
     });
 
-    if (Object.keys(stockSources).length > 0) {
+    if (Object.keys(stockSources).length > 0 || Object.keys(linePackagingTotals).length > 0) {
       const updatedNotes = formatDocumentNotes({
         packagingCharge,
         stockSources,
+        linePackagingTotals,
         rawNotes,
       });
       await auth.db

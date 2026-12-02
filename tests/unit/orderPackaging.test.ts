@@ -2,13 +2,19 @@ import { describe, expect, it } from "vitest";
 import { calculateInvoice } from "@/lib/calculations/money";
 import {
   applyPackagingChargeToInvoiceTotals,
+  computeEffectiveAllocUnitCost,
   computeGeneralPackagingCharge,
   computeOrderTotalWithPackaging,
+  computeUnitPriceWithLinePackaging,
+  deriveBaseUnitPriceFromOverride,
   formatDocumentNotes,
   formatNotesWithPackaging,
   parseOrderDocumentMetadata,
   parsePackagingChargeAndNotes,
+  recalculateLinePriceForPackaging,
+  resolveLinePackagingTotal,
   resolveLineStockSource,
+  resolveLoadedLinePackaging,
 } from "@/lib/orders/order-packaging";
 
 describe("order-level general packaging for Retailer and Reseller", () => {
@@ -145,5 +151,124 @@ describe("order-level general packaging for Retailer and Reseller", () => {
     expect(reparsed.packagingCharge).toBe(40);
     expect(reparsed.stockSources["oi-1"]).toBe("bulk");
     expect(reparsed.cleanNotes).toBe("Deliver at back gate");
+  });
+
+  it("encodes, resolves, and converts per-row manual packaging into unit selling price cleanly", () => {
+    // 1) Mixed 2-row Retailer order:
+    // Row 0: 2 x 1L Laundry Liquid Fresh Pack with Rs 28 manual packaging -> +14/unit -> Rs 76.00 (line Rs 152.00)
+    // Row 1: 1 x 5L Laundry Liquid Loose with Rs 0 packaging -> untouched Rs 287.00
+    const row0Calc = recalculateLinePriceForPackaging({
+      baseUnitPrice: 62,
+      quantity: 2,
+      packagingMode: "fresh_bulk",
+      linePackagingTotal: 28,
+      customerCategory: "retailer",
+    });
+    expect(row0Calc).toEqual({ activePackagingTotal: 28, unitPrice: 76 });
+
+    const row1Calc = recalculateLinePriceForPackaging({
+      baseUnitPrice: 287,
+      quantity: 1,
+      packagingMode: "loose",
+      linePackagingTotal: 28, // Ignored automatically in "loose" mode
+      customerCategory: "retailer",
+    });
+    expect(row1Calc).toEqual({ activePackagingTotal: 0, unitPrice: 287 });
+
+    // Wholesaler never adds manual per-row packaging
+    expect(
+      recalculateLinePriceForPackaging({
+        baseUnitPrice: 58,
+        quantity: 2,
+        packagingMode: "fresh_bulk",
+        linePackagingTotal: 28,
+        customerCategory: "wholesaler",
+      })
+    ).toEqual({ activePackagingTotal: 0, unitPrice: 58 });
+
+    // Back-computing loose base price when unit_price is manually overridden
+    expect(
+      deriveBaseUnitPriceFromOverride({
+        enteredUnitPrice: 80,
+        quantity: 2,
+        packagingMode: "fresh_bulk",
+        linePackagingTotal: 28,
+        customerCategory: "retailer",
+      })
+    ).toBe(66);
+
+    // Notes serialization preserves [LinePkg], [StockSource], and clean user notes
+    const encoded = formatDocumentNotes({
+      packagingCharge: 0,
+      stockSources: { "oi-0": "bulk", "oi-1": "bulk", "#0:v-1l": "bulk" },
+      linePackagingTotals: { "oi-0": 28, "#0:v-1l": 28 },
+      rawNotes: "Customer brought own 5L can",
+    });
+    expect(encoded).toContain("[LinePkg:");
+    expect(encoded).toContain("[StockSource:");
+    expect(encoded).not.toContain("[Packaging:");
+
+    const parsed = parseOrderDocumentMetadata(encoded);
+    expect(parsed.packagingCharge).toBe(0);
+    expect(parsed.linePackagingTotals).toEqual({ "oi-0": 28, "#0:v-1l": 28 });
+    expect(parsed.cleanNotes).toBe("Customer brought own 5L can");
+
+    expect(resolveLinePackagingTotal(parsed.linePackagingTotals, "oi-0", 0, "v-1l")).toBe(28);
+    expect(resolveLinePackagingTotal(parsed.linePackagingTotals, "oi-new", 0, "v-1l")).toBe(28);
+    expect(resolveLinePackagingTotal(parsed.linePackagingTotals, "oi-1", 1, "v-5l")).toBe(0);
+
+    // Loading saved order back into Invoice UI restores base unit price + mode + line packaging
+    const loadedRow0 = resolveLoadedLinePackaging({
+      linePackagingTotals: parsed.linePackagingTotals,
+      itemId: "oi-0",
+      index: 0,
+      variantId: "v-1l",
+      resolvedStockSource: "bulk",
+      savedUnitPrice: 76,
+      quantity: 2,
+      customerCategory: "retailer",
+      canUseBulk: true,
+    });
+    expect(loadedRow0).toEqual({
+      packagingMode: "fresh_bulk",
+      linePackagingTotal: 28,
+      baseUnitPrice: 62,
+      unitPrice: 76,
+    });
+
+    // Direct price helper
+    expect(computeUnitPriceWithLinePackaging(62, 6, 21)).toBe(65.5);
+  });
+
+  it("adds pass-through packaging to Bulk Tank COGS without double-counting Ready-Made batches", () => {
+    // Ready-made 1L Pouch batch ALREADY holds Rs 50.30 packed cost -> must stay Rs 50.30
+    expect(
+      computeEffectiveAllocUnitCost({
+        batchCostPerUnit: 50.3,
+        linePackagingTotal: 21,
+        totalAllocatedQtyForLine: 6,
+        isFromReadyMadeBatch: true,
+      })
+    ).toBe(50.3);
+
+    // Bulk Tank 1L Fresh Pack: 2 packs = 2 L bulk @ Rs 46.80/L + Rs 28 manual bottles -> Rs 60.80/L COGS
+    expect(
+      computeEffectiveAllocUnitCost({
+        batchCostPerUnit: 46.8,
+        linePackagingTotal: 28,
+        totalAllocatedQtyForLine: 2,
+        isFromReadyMadeBatch: false,
+      })
+    ).toBe(60.8);
+
+    // Bulk Tank 5L Fresh Pack: 2 packs = 10 L bulk @ Rs 46.80/L + Rs 20 bottles -> Rs 48.80/L (10 * 48.80 = 488 = 468 + 20)
+    expect(
+      computeEffectiveAllocUnitCost({
+        batchCostPerUnit: 46.8,
+        linePackagingTotal: 20,
+        totalAllocatedQtyForLine: 10,
+        isFromReadyMadeBatch: false,
+      })
+    ).toBe(48.8);
   });
 });

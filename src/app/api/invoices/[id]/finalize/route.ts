@@ -13,7 +13,9 @@ import {
   buildAllocationMetaMaps,
 } from "@/lib/orders/order-stock-allocation";
 import {
+  computeEffectiveAllocUnitCost,
   parseOrderDocumentMetadata,
+  resolveLinePackagingTotal,
   resolveLineStockSource,
 } from "@/lib/orders/order-packaging";
 import {
@@ -170,10 +172,15 @@ export async function POST(
       }
 
       // Backfill invoice_item_batches from order delivery stock movements if not already present
-      const [{ data: orderMovements }, { data: orderItems }, { data: invItems }] = await Promise.all([
+      const [
+        { data: orderMovements },
+        { data: orderItems },
+        { data: invItems },
+        { data: sourceOrderRow },
+      ] = await Promise.all([
         auth.db
           .from("stock_movements")
-          .select("id, product_variant_id, batch_id, quantity, reference_line_id, batches(cost_per_unit)")
+          .select("id, product_variant_id, batch_id, quantity, reason, reference_line_id, batches(cost_per_unit)")
           .eq("reference_id", invoice.order_id)
           .eq("movement_type", "sale_out")
           .not("batch_id", "is", null),
@@ -185,9 +192,16 @@ export async function POST(
           .from("invoice_items")
           .select("id, product_variant_id")
           .eq("invoice_id", invoiceId),
+        auth.db
+          .from("orders")
+          .select("notes")
+          .eq("id", invoice.order_id)
+          .maybeSingle(),
       ]);
 
       if (orderMovements && orderMovements.length > 0 && invItems && invItems.length > 0) {
+        const invoiceMeta = parseOrderDocumentMetadata((invoice as any).notes);
+        const orderMeta = parseOrderDocumentMetadata((sourceOrderRow as any)?.notes);
         const batchAllocRows: Array<{
           invoice_item_id: string;
           batch_id: string;
@@ -195,26 +209,65 @@ export async function POST(
           cost_per_unit: number;
         }> = [];
 
-        for (const item of invItems) {
-          const matchingOi = (orderItems || []).find((oi: any) => oi.product_variant_id === item.product_variant_id);
-          const itemMovements = orderMovements.filter((m: any) =>
-            (matchingOi && m.reference_line_id === matchingOi.id) ||
-            m.product_variant_id === item.product_variant_id
+        invItems.forEach((item: any, idx: number) => {
+          const oiList = orderItems || [];
+          const indexedOi = oiList[idx];
+          const matchingOi =
+            indexedOi && indexedOi.product_variant_id === item.product_variant_id
+              ? indexedOi
+              : oiList.find((oi: any) => oi.product_variant_id === item.product_variant_id);
+          const itemMovements = orderMovements.filter(
+            (m: any) =>
+              (matchingOi && m.reference_line_id === matchingOi.id) ||
+              (!m.reference_line_id && m.product_variant_id === item.product_variant_id)
           );
 
+          const invPkg = resolveLinePackagingTotal(
+            invoiceMeta.linePackagingTotals,
+            item.id,
+            idx,
+            item.product_variant_id
+          );
+          const orderPkg = matchingOi
+            ? resolveLinePackagingTotal(
+                orderMeta.linePackagingTotals,
+                matchingOi.id,
+                oiList.indexOf(matchingOi),
+                matchingOi.product_variant_id
+              )
+            : 0;
+          const linePkg = invPkg > 0 ? invPkg : orderPkg;
+
+          const uniqueMoves: any[] = [];
           const seenBatchIds = new Set<string>();
           for (const mv of itemMovements) {
             if (!seenBatchIds.has(mv.batch_id)) {
-              batchAllocRows.push({
-                invoice_item_id: item.id,
-                batch_id: mv.batch_id,
-                quantity_allocated: mv.quantity,
-                cost_per_unit: (mv.batches as any)?.cost_per_unit || 0,
-              });
+              uniqueMoves.push(mv);
               seenBatchIds.add(mv.batch_id);
             }
           }
-        }
+
+          const totalBulkQty = uniqueMoves
+            .filter((mv) => String(mv.reason || "").toLowerCase().includes("bulk liquid"))
+            .reduce((s, mv) => s + (Number(mv.quantity) || 0), 0);
+
+          for (const mv of uniqueMoves) {
+            const isBulkMove = String(mv.reason || "")
+              .toLowerCase()
+              .includes("bulk liquid");
+            batchAllocRows.push({
+              invoice_item_id: item.id,
+              batch_id: mv.batch_id,
+              quantity_allocated: mv.quantity,
+              cost_per_unit: computeEffectiveAllocUnitCost({
+                batchCostPerUnit: (mv.batches as any)?.cost_per_unit || 0,
+                linePackagingTotal: linePkg,
+                totalAllocatedQtyForLine: totalBulkQty,
+                isFromReadyMadeBatch: !isBulkMove,
+              }),
+            });
+          }
+        });
 
         if (batchAllocRows.length > 0) {
           await auth.db.from("invoice_item_batches").insert(batchAllocRows);
@@ -377,7 +430,21 @@ export async function POST(
     const variantIds = Array.from(
       new Set(lineItems.map((it: any) => it.product_variant_id as string))
     );
-    const { stockSources } = parseOrderDocumentMetadata((invoice as any).notes);
+    const { stockSources, linePackagingTotals } = parseOrderDocumentMetadata(
+      (invoice as any).notes
+    );
+    const linePkgByItemId = new Map<string, number>();
+    lineItems.forEach((it: any, idx: number) => {
+      const pkg = resolveLinePackagingTotal(
+        linePackagingTotals,
+        it.id,
+        idx,
+        it.product_variant_id
+      );
+      if (pkg > 0) {
+        linePkgByItemId.set(it.id, pkg);
+      }
+    });
 
     const [{ data: variantsMeta }, comboTableRes] = await Promise.all([
       variantIds.length > 0
@@ -463,10 +530,11 @@ export async function POST(
     });
     const hasSharedOrBulkVariants =
       (siblingVarRows || []).length > targetVariantIds.length;
+    const hasLinePkg = linePkgByItemId.size > 0;
 
     // Delegate simple single-variant invoices without custom sources/pools to Postgres finalize_invoice RPC;
     // route combos, multi-variant / bulk tank products, and explicit stock-source lines through our shared allocator.
-    if (!hasAnyCombo && !hasExplicitStockSource && !hasSharedOrBulkVariants) {
+    if (!hasAnyCombo && !hasExplicitStockSource && !hasSharedOrBulkVariants && !hasLinePkg) {
       const { data: rpcRes, error: rpcErr } = await auth.db.rpc("finalize_invoice", {
         p_invoice_id: invoiceId,
         p_idempotency_key: idempotencyKey || undefined,
@@ -581,11 +649,26 @@ export async function POST(
         );
       }
 
+      const totalBulkQtyByItemId = new Map<string, number>();
+      for (const mv of allocRes.movements) {
+        if (mv.sourceKind === "bulk_liquid") {
+          totalBulkQtyByItemId.set(
+            mv.invoiceItemId,
+            Number(((totalBulkQtyByItemId.get(mv.invoiceItemId) || 0) + mv.quantity).toFixed(3))
+          );
+        }
+      }
+
       const batchAllocRows = allocRes.movements.map((mv) => ({
         invoice_item_id: mv.invoiceItemId,
         batch_id: mv.batchId,
         quantity_allocated: mv.quantity,
-        cost_per_unit: batchCostById.get(mv.batchId) || 0,
+        cost_per_unit: computeEffectiveAllocUnitCost({
+          batchCostPerUnit: batchCostById.get(mv.batchId) || 0,
+          linePackagingTotal: linePkgByItemId.get(mv.invoiceItemId) || 0,
+          totalAllocatedQtyForLine: totalBulkQtyByItemId.get(mv.invoiceItemId) || 0,
+          isFromReadyMadeBatch: mv.sourceKind !== "bulk_liquid",
+        }),
       }));
 
       const movementRows = allocRes.movements.map((mv, i) => {
