@@ -2,7 +2,7 @@
 // Vercel Cron: runs daily at 10 AM IST — alerts on overdue and pending unpaid invoices
 
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/server";
+import { authorizeCronOrAuthenticatedRequest } from "@/lib/auth/cron-guard";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { formatINR } from "@/lib/formatting/currency";
 import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
@@ -13,14 +13,11 @@ export const dynamic = "force-dynamic";
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
 export async function GET(request: Request) {
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await authorizeCronOrAuthenticatedRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
-
-  const db = createAdminClient();
-  if (!db) return NextResponse.json({ error: "No admin client" }, { status: 500 });
+  const db = auth.db;
 
   try {
     const today = new Date().toISOString().split("T")[0];
@@ -51,7 +48,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ success: true, sent: 0, reason: "No matching finalized invoices" });
     }
 
-    const outMap = new Map((outRows || []).map((r: any) => [r.invoice_id, Number(r.outstanding)]));
+    const outMap = new Map<string, number>(
+      (outRows || []).map((r: any) => [String(r.invoice_id), Number(r.outstanding)])
+    );
     const totalOverdue = unpaidInvs.reduce((s: number, i: any) => s + (outMap.get(i.id) || 0), 0);
     const first = unpaidInvs[0];
     const custName = (first.customers as any)?.shop_name || (first.customers as any)?.name || "Customer";

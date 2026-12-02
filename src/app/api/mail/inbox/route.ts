@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { fetchGmailInbox, getMailConfig } from "@/lib/mail/gmail";
+import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
 
 export async function GET() {
+  const auth = await getAuthenticatedRouteDb();
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
   const config = getMailConfig();
 
   if (!config.isConfigured) {

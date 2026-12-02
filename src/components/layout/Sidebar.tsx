@@ -54,6 +54,13 @@ export function Sidebar() {
           if (user.email) setUserEmail(user.email);
           const fullName = user.user_metadata?.full_name || user.email?.split("@")[0];
           if (fullName) setUserName(fullName);
+        } else {
+          const meRes = await fetch("/api/auth/me");
+          if (meRes.ok) {
+            const me = await meRes.json();
+            if (me?.user?.email) setUserEmail(me.user.email);
+            if (me?.user?.fullName) setUserName(me.user.fullName);
+          }
         }
 
         // Fetch mail unread count

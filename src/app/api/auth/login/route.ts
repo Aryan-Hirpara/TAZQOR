@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
+  signSessionToken,
+} from "@/lib/auth/session-cookie";
 
 const DEFAULT_ADMIN_EMAIL = process.env.TAZQOR_ADMIN_EMAIL || "owner@tazqor.com";
 const DEFAULT_ADMIN_PASSWORD = process.env.TAZQOR_ADMIN_PASSWORD || "Tazqor@2026";
+const DEFAULT_BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
 export async function POST(request: NextRequest) {
   try {
@@ -17,47 +23,63 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const cleanPassword = String(password).trim();
 
     const cookieStore = await cookies();
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ghkwaxnipetdcleyzsvs.supabase.co";
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     const supabaseAnonKey =
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-      "placeholder";
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      "";
 
-    // 1. Try Supabase Auth first
+    // 1. Try Supabase Auth first when configured
     let supabaseSuccess = false;
     let authUserId = "";
-    try {
-      const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
-        cookies: {
-          getAll() {
-            return cookieStore.getAll();
-          },
-          setAll(cookiesToSet) {
-            cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options)
-            );
-          },
-        },
-      });
+    let authRole = "admin";
+    let authFullName = "TAZQOR Business Owner";
 
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: cleanPassword,
-      });
+    if (
+      supabaseUrl &&
+      supabaseAnonKey &&
+      !supabaseUrl.includes("placeholder") &&
+      !supabaseAnonKey.includes("placeholder")
+    ) {
+      try {
+        const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+          cookies: {
+            getAll() {
+              return cookieStore.getAll();
+            },
+            setAll(cookiesToSet) {
+              cookiesToSet.forEach(({ name, value, options }) =>
+                cookieStore.set(name, value, options)
+              );
+            },
+          },
+        });
 
-      if (!error && data?.user) {
-        supabaseSuccess = true;
-        authUserId = data.user.id;
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: cleanPassword,
+        });
+
+        if (!error && data?.user) {
+          supabaseSuccess = true;
+          authUserId = data.user.id;
+          if (typeof data.user.app_metadata?.role === "string" && data.user.app_metadata.role) {
+            authRole = data.user.app_metadata.role;
+          }
+          if (typeof data.user.user_metadata?.full_name === "string" && data.user.user_metadata.full_name) {
+            authFullName = data.user.user_metadata.full_name;
+          }
+        }
+      } catch (e) {
+        console.warn("Supabase auth check notice:", e);
       }
-    } catch (e) {
-      console.warn("Supabase auth check notice:", e);
     }
 
-    // 2. Check Owner Master Admin credentials if Supabase Auth didn't succeed
+    // 2. Fallback to configured single-owner credentials if Supabase Auth user is not seeded
     const isOwnerMatch =
       (normalizedEmail === DEFAULT_ADMIN_EMAIL.toLowerCase() ||
         normalizedEmail === "admin@tazqor.com" ||
@@ -73,37 +95,43 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Set persistent authenticated session cookie
-    const sessionPayload = {
-      userId: authUserId || "00000000-0000-0000-0000-000000000001",
+    // 3. Issue cryptographically signed HTTP-only session cookie
+    const signedToken = await signSessionToken({
+      userId: authUserId || DEFAULT_BUSINESS_ID,
       email: normalizedEmail,
-      role: "admin",
-      fullName: "TAZQOR Business Owner",
-      businessId: "00000000-0000-0000-0000-000000000001",
-      createdAt: Date.now(),
-    };
-
-    const response = NextResponse.json({
-      success: true,
-      user: {
-        email: normalizedEmail,
-        fullName: "TAZQOR Business Owner",
-        role: "admin",
-      },
+      role: authRole,
+      fullName: authFullName,
+      businessId: DEFAULT_BUSINESS_ID,
     });
 
+    const response = NextResponse.json(
+      {
+        success: true,
+        user: {
+          email: normalizedEmail,
+          fullName: authFullName,
+          role: authRole,
+        },
+      },
+      {
+        headers: {
+          "Cache-Control": "private, no-cache, no-store, must-revalidate",
+        },
+      }
+    );
+
     response.cookies.set({
-      name: "tazqor_session",
-      value: Buffer.from(JSON.stringify(sessionPayload)).toString("base64"),
+      name: SESSION_COOKIE_NAME,
+      value: signedToken,
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
-      maxAge: 30 * 24 * 60 * 60, // 30 days
+      maxAge: SESSION_MAX_AGE_SECONDS,
     });
 
     return response;
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Login API error:", err);
     return NextResponse.json(
       { error: "An unexpected error occurred during login." },

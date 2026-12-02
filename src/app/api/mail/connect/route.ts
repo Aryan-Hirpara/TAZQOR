@@ -2,9 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { testGmailCredentials } from "@/lib/mail/gmail";
+import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await getAuthenticatedRouteDb();
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
     const { email, appPassword } = await request.json();
 
     if (!email || typeof email !== "string" || !email.trim()) {

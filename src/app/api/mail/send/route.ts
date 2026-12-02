@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sendGmailMessage, getMailConfig, MailAttachment } from "@/lib/mail/gmail";
+import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
 
 const MAX_ATTACHMENT_BASE64_LENGTH = 14 * 1024 * 1024; // ~10 MB binary cap
 
@@ -44,6 +45,11 @@ function parseAttachments(raw: unknown): {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await getAuthenticatedRouteDb();
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
     const body = await request.json();
     const { to, subject, text, html } = body;
 

@@ -2,7 +2,7 @@
 // Vercel Cron: runs every 4 hours — alerts on orders confirmed >12h ago but not delivered
 
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/server";
+import { authorizeCronOrAuthenticatedRequest } from "@/lib/auth/cron-guard";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { formatINR } from "@/lib/formatting/currency";
 import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
@@ -15,14 +15,11 @@ const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 const STALE_HOURS = 12; // alert if order is confirmed but not delivered for 12+ hours
 
 export async function GET(request: Request) {
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await authorizeCronOrAuthenticatedRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
-
-  const db = createAdminClient();
-  if (!db) return NextResponse.json({ error: "No admin client" }, { status: 500 });
+  const db = auth.db;
 
   try {
     const cutoff = new Date(Date.now() - STALE_HOURS * 60 * 60 * 1000).toISOString();

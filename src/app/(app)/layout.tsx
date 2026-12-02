@@ -1,14 +1,22 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { RealtimeNotificationPoller } from "@/components/layout/RealtimeNotificationPoller";
+import { getSession } from "@/lib/auth/session";
 import AppLoading from "./loading";
 
-export default function AppLayout({
+export default async function AppLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // Server-side defense-in-depth auth gate (never rely on Proxy alone)
+  const session = await getSession();
+  if (!session) {
+    redirect("/login");
+  }
+
   return (
     <div className="flex min-h-[100dvh] bg-transparent w-full print:block print:min-h-0 print:bg-white">
       {/* Background Real-Time Alert Engine */}

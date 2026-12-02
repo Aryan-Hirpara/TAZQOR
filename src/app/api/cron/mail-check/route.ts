@@ -2,7 +2,7 @@
 // Vercel Cron: runs every 30 min — checks for new emails, pushes notification if any
 
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/server";
+import { authorizeCronOrAuthenticatedRequest } from "@/lib/auth/cron-guard";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { fetchGmailInbox } from "@/lib/mail/gmail";
 import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
@@ -14,18 +14,16 @@ const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 const WINDOW_MINUTES = 32; // check emails in last 32 min
 
 export async function GET(request: Request) {
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await authorizeCronOrAuthenticatedRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   if (!process.env.MAIL_USER || !process.env.MAIL_PASS) {
     return NextResponse.json({ success: true, reason: "Mail not configured" });
   }
 
-  const db = createAdminClient();
-  if (!db) return NextResponse.json({ error: "No admin client" }, { status: 500 });
+  const db = auth.db;
 
   try {
     const result = await fetchGmailInbox(10);

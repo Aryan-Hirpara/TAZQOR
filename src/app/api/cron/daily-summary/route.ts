@@ -2,7 +2,7 @@
 // Vercel Cron: runs daily at 9:30 PM IST (16:00 UTC) — sends today's sales + profit summary
 
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/server";
+import { authorizeCronOrAuthenticatedRequest } from "@/lib/auth/cron-guard";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { formatINR } from "@/lib/formatting/currency";
 import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
@@ -13,15 +13,11 @@ export const dynamic = "force-dynamic";
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
 export async function GET(request: Request) {
-  // Vercel cron secret guard (enforced when CRON_SECRET is configured)
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await authorizeCronOrAuthenticatedRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
-
-  const db = createAdminClient();
-  if (!db) return NextResponse.json({ error: "No admin client" }, { status: 500 });
+  const db = auth.db;
 
   try {
     const today = new Date();

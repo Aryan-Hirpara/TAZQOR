@@ -4,8 +4,7 @@
 // Dispatches real-time Web Push alerts directly to mobile devices with database-backed cooldown.
 
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
-import { createAdminClient } from "@/lib/supabase/server";
+import { authorizeCronOrAuthenticatedRequest } from "@/lib/auth/cron-guard";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { fetchGmailInbox } from "@/lib/mail/gmail";
 import { formatINR } from "@/lib/formatting/currency";
@@ -14,8 +13,6 @@ import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
 export async function GET(request: NextRequest) {
   return handlePoll(request);
@@ -27,29 +24,13 @@ export async function POST(request: NextRequest) {
 
 async function handlePoll(request: NextRequest) {
   try {
-    // 1. Verify authentication (user session or CRON_SECRET)
-    const authHeader = request.headers.get("authorization");
-    const cronSecret = process.env.CRON_SECRET;
-    const isCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
-
-    let db: any = null;
-    let businessId = BUSINESS_ID;
-
-    if (isCron) {
-      db = createAdminClient();
-    } else {
-      const auth = await getAuthenticatedRouteDb();
-      if (auth.ok) {
-        db = auth.db;
-        businessId = auth.session.businessId;
-      } else {
-        db = createAdminClient();
-      }
+    // 1. Verify authentication (CRON_SECRET or authenticated owner session)
+    const auth = await authorizeCronOrAuthenticatedRequest(request);
+    if (!auth.ok) {
+      return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
-
-    if (!db) {
-      return NextResponse.json({ success: false, error: "Database unavailable" }, { status: 500 });
-    }
+    const db = auth.db;
+    const businessId = auth.businessId;
 
     const eventsFired: string[] = [];
 
@@ -194,7 +175,7 @@ async function handlePoll(request: NextRequest) {
       if (outRows && outRows.length > 0) {
         const { data: dueInvoices } = await db
           .from("invoices")
-          .select("id, invoice_number, invoice_date, due_date, grand_total, customers(name, shop_name)")
+          .select("id, invoice_number, invoice_date, due_date, grand_total, created_at, customers(name, shop_name)")
           .in("id", outRows.map((r: any) => r.invoice_id));
 
         const outMap = new Map<string, number>(

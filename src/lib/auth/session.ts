@@ -1,5 +1,6 @@
-import { createClient } from '@/lib/supabase/server';
-import { cookies } from 'next/headers';
+import { cookies } from "next/headers";
+import { createClient } from "@/lib/supabase/server";
+import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session-cookie";
 
 export interface UserSession {
   userId: string;
@@ -9,64 +10,74 @@ export interface UserSession {
   role: string;
 }
 
+const DEFAULT_BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
+
 /**
- * Returns the current authenticated session.
- * Checks both Supabase Auth and the secure session cookie.
- * Returns null if the user has not logged in.
+ * Returns the verified authenticated session for Server Components and Route Handlers.
+ * Validates Supabase Auth server-side (`getUser()`) first, then checks the
+ * HMAC-SHA256 signed `tazqor_session` cookie. Never trusts unsigned cookies.
  */
 export async function getSession(): Promise<UserSession | null> {
-  // 1. Check custom signed session cookie first
+  // 1. Verify Supabase Auth user server-side (guards against deleted/revoked sessions)
   try {
-    const cookieStore = await cookies();
-    const sessionCookie = cookieStore.get('tazqor_session')?.value;
-    if (sessionCookie) {
-      const decoded = JSON.parse(Buffer.from(sessionCookie, 'base64').toString('utf-8'));
-      if (decoded && decoded.email) {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (supabaseUrl && !supabaseUrl.includes("placeholder")) {
+      const supabase = await createClient();
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
+
+      if (!error && user) {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("business_id, full_name, role")
+          .eq("id", user.id)
+          .maybeSingle();
+
+        const appRole =
+          typeof user.app_metadata?.role === "string" && user.app_metadata.role
+            ? user.app_metadata.role
+            : null;
+
         return {
-          userId: decoded.userId || '00000000-0000-0000-0000-000000000001',
-          email: decoded.email,
-          businessId: decoded.businessId || '00000000-0000-0000-0000-000000000001',
-          fullName: decoded.fullName || 'TAZQOR Owner',
-          role: decoded.role || 'admin',
+          userId: user.id,
+          email: user.email,
+          businessId: profile?.business_id || DEFAULT_BUSINESS_ID,
+          fullName: profile?.full_name || user.email || "TAZQOR Owner",
+          role: profile?.role || appRole || "admin",
         };
       }
     }
   } catch {
-    // Malformed session cookie ignored
+    // Fall through cleanly to signed session verification
   }
 
-  // 2. Check Supabase Auth session
+  // 2. Verify HMAC-signed owner session cookie
   try {
-    const supabase = await createClient();
-    const { data: { user }, error } = await supabase.auth.getUser();
-
-    if (!error && user) {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('business_id, full_name, role')
-        .eq('id', user.id)
-        .single();
-
+    const cookieStore = await cookies();
+    const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    const verified = await verifySessionToken(sessionCookie);
+    if (verified) {
       return {
-        userId: user.id,
-        email: user.email,
-        businessId: profile?.business_id || '00000000-0000-0000-0000-000000000001',
-        fullName: profile?.full_name || user.email || 'Owner',
-        role: profile?.role || 'admin',
+        userId: verified.userId,
+        email: verified.email,
+        businessId: verified.businessId,
+        fullName: verified.fullName,
+        role: verified.role,
       };
     }
   } catch {
-    // Supabase client failure
+    // Invalid or missing cookie
   }
 
-  // User is not authenticated
   return null;
 }
 
 export async function requireAuth(): Promise<UserSession> {
   const session = await getSession();
   if (!session) {
-    throw new Error('Unauthorized');
+    throw new Error("Unauthorized");
   }
   return session;
 }

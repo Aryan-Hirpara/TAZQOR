@@ -2,7 +2,7 @@
 // Vercel Cron: runs at 8 AM IST — alerts when variants are at or below reorder level
 
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/server";
+import { authorizeCronOrAuthenticatedRequest } from "@/lib/auth/cron-guard";
 import { sendPushToAllDevices } from "@/lib/notifications/push";
 import { canSendAlert, markAlertSent } from "@/lib/notifications/cooldown";
 
@@ -12,14 +12,11 @@ export const dynamic = "force-dynamic";
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
 export async function GET(request: Request) {
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await authorizeCronOrAuthenticatedRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
-
-  const db = createAdminClient();
-  if (!db) return NextResponse.json({ error: "No admin client" }, { status: 500 });
+  const db = auth.db;
 
   try {
     // v_stock_summary has total_quantity_on_hand, reorder_level, stock_status

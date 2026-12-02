@@ -5,11 +5,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail, ArrowRight, AlertCircle, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { TazqorLogo } from "@/components/brand/TazqorLogo";
+import { sanitizeRedirectPath } from "@/lib/auth/session-cookie";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const returnUrl = searchParams.get("returnUrl") || "/dashboard";
+  const returnUrl = sanitizeRedirectPath(searchParams.get("returnUrl"), "/dashboard");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
