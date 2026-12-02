@@ -6,6 +6,7 @@ import {
   Search,
   Plus,
   Package,
+  FlaskConical,
   Tag,
   Trash2,
   Pencil,
@@ -35,6 +36,26 @@ const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 interface CategoryOption {
   id: string;
   name: string;
+}
+
+function PackagingBadge({ type }: { type?: "pouch" | "bottle" | null }) {
+  if (type === "pouch") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100/90 text-emerald-800 border border-emerald-200 whitespace-nowrap shrink-0">
+        <Package className="w-3 h-3 shrink-0" />
+        <span>Pouch</span>
+      </span>
+    );
+  }
+  if (type === "bottle") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100/90 text-sky-800 border border-sky-200 whitespace-nowrap shrink-0">
+        <FlaskConical className="w-3 h-3 shrink-0" />
+        <span>Bottle</span>
+      </span>
+    );
+  }
+  return null;
 }
 
 export default function ProductsPage() {
@@ -372,16 +393,7 @@ export default function ProductsPage() {
                               <div className="flex items-center gap-1.5 text-sm font-medium text-neutral-900">
                                 <Tag className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                                 <span className="truncate">{v.pack_size || v.name}</span>
-                                {v.packaging_type === "pouch" && (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
-                                    📦 Pouch
-                                  </span>
-                                )}
-                                {v.packaging_type === "bottle" && (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
-                                    🧴 Bottle
-                                  </span>
-                                )}
+                                <PackagingBadge type={v.packaging_type} />
                                 {v.name && v.pack_size && v.name !== v.pack_size && (
                                   <span className="text-[11px] text-neutral-500 font-light truncate">
                                     ({v.name})
@@ -504,16 +516,7 @@ export default function ProductsPage() {
                                 <div className="flex items-center gap-2">
                                   <Tag className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                                   <span>{v.pack_size || v.name}</span>
-                                  {v.packaging_type === "pouch" && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                      📦 Pouch
-                                    </span>
-                                  )}
-                                  {v.packaging_type === "bottle" && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
-                                      🧴 Bottle
-                                    </span>
-                                  )}
+                                  <PackagingBadge type={v.packaging_type} />
                                   {v.name && v.pack_size && v.name !== v.pack_size && (
                                     <span className="text-[11px] text-neutral-500 font-light">
                                       ({v.name})

@@ -748,30 +748,30 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
           {/* Copy Mode & Digital Signature Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-white/75 backdrop-blur-md border border-white/80 px-4 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-full bg-neutral-100 p-1 border border-neutral-200/80">
+              <div className="inline-flex rounded-full bg-neutral-100 p-1 border border-neutral-200/80 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setCopyMode("digital")}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  className={`flex-1 sm:flex-initial justify-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                     isDigitalCopy
                       ? "bg-[#0A0A0A] text-white shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
                   }`}
                 >
-                  <FileCheck2 className="w-3.5 h-3.5" />
-                  <span>Digital Copy (E-Sign)</span>
+                  <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Digital Copy</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCopyMode("print")}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  className={`flex-1 sm:flex-initial justify-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                     !isDigitalCopy
                       ? "bg-[#0A0A0A] text-white shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
                   }`}
                 >
-                  <PenLine className="w-3.5 h-3.5" />
-                  <span>Physical Print Copy</span>
+                  <PenLine className="w-3.5 h-3.5 shrink-0" />
+                  <span>Physical Print</span>
                 </button>
               </div>
               <span className="text-[11px] text-neutral-500">
@@ -966,7 +966,7 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
                         )}
                       </td>
                       <td className="py-3 px-2 font-mono text-gray-600">{item.hsn}</td>
-                      <td className="py-3 px-2 font-mono text-gray-600">{item.batch}</td>
+                      <td className="py-3 px-2 font-mono text-gray-600 text-[10px] sm:text-xs break-words min-w-[115px] max-w-[160px] sm:max-w-none leading-tight">{item.batch}</td>
                       <td className="py-3 px-2 text-right font-medium">{item.quantity}</td>
                       <td className="py-3 px-2 text-right">{formatINR(item.unit_price)}</td>
                       <td className="py-3 px-2 text-right">{formatINR(item.taxable)}</td>

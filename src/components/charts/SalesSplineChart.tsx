@@ -154,10 +154,10 @@ export function SalesSplineChart({
       </div>
 
       {/* SVG Dual Spline Canvas with Interactive Hover Columns & Volume Nodes */}
-      <div className="relative w-full flex-1 min-h-[120px] my-1">
+      <div className="relative w-full flex-1 min-h-[120px] my-1 overflow-hidden">
         <svg
           viewBox="0 0 1000 250"
-          className="w-full h-full overflow-visible"
+          className="w-full h-full"
           preserveAspectRatio="none"
         >
           {/* Horizontal Guide Lines */}

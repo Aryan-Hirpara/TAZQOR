@@ -148,12 +148,20 @@ export function MobileSalesAnalyzing({
             viewBox="0 0 200 200"
             aria-hidden="true"
             data-decorative="true"
-            className="absolute -right-10 -top-10 w-44 h-44 pointer-events-none opacity-15 z-0"
+            className="absolute inset-0 w-full h-full pointer-events-none opacity-15 z-0 overflow-hidden"
+            preserveAspectRatio="xMaxYMin slice"
           >
-            <circle cx="100" cy="100" r="30" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
-            <circle cx="100" cy="100" r="55" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
-            <circle cx="100" cy="100" r="80" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
-            <circle cx="100" cy="100" r="105" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
+            <defs>
+              <clipPath id="mobile-gross-arc-clip">
+                <rect x="0" y="0" width="200" height="200" />
+              </clipPath>
+            </defs>
+            <g clipPath="url(#mobile-gross-arc-clip)">
+              <circle cx="170" cy="30" r="30" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
+              <circle cx="170" cy="30" r="55" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
+              <circle cx="170" cy="30" r="80" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
+              <circle cx="170" cy="30" r="105" fill="none" stroke={isDark ? "#FFFFFF" : "#000000"} strokeWidth="1.2" />
+            </g>
           </svg>
 
           <div className="relative z-10">
@@ -181,7 +189,7 @@ export function MobileSalesAnalyzing({
         {/* Circular Notch Button joining both cards with background-matching ring */}
         <div
           data-notch-overlap="true"
-          className={`absolute top-[170px] -translate-y-1/2 right-6 w-11 h-11 rounded-full flex items-center justify-center z-30 transition-all ${
+          className={`absolute top-[174px] -translate-y-1/2 right-[2px] w-11 h-11 rounded-full flex items-center justify-center z-30 transition-all ${
             isDark
               ? "bg-[#D8FF00] text-black ring-[6px] ring-[#1C1C1A]"
               : "bg-black text-[#D7FF00] ring-[6px] ring-[#D3C7BD]"

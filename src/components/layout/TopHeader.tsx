@@ -244,17 +244,17 @@ export function TopHeader({
           ) : (
             /* Mobile Sub-page: Round back button + Page title + Round action buttons */
             <>
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
                 <button
                   type="button"
                   onClick={() => router.back()}
-                  className="w-9 h-9 rounded-full bg-white/70 dark:bg-neutral-800 backdrop-blur-md border border-white/80 dark:border-white/10 flex items-center justify-center text-neutral-800 dark:text-neutral-100 hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/70 dark:bg-neutral-800 backdrop-blur-md border border-white/80 dark:border-white/10 flex items-center justify-center text-neutral-800 dark:text-neutral-100 hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0"
                   aria-label="Go back"
                 >
-                  <ChevronLeft className="w-5 h-5" />
+                  <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
                 <div className="min-w-0 flex flex-col">
-                  <h1 className="text-base font-semibold text-neutral-900 dark:text-white truncate leading-tight">
+                  <h1 className="text-sm sm:text-base font-semibold text-neutral-900 dark:text-white truncate leading-tight">
                     {title || "TAZQOR"}
                   </h1>
                   {subtitle && (
@@ -265,14 +265,14 @@ export function TopHeader({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     setMessagesOpen((prev) => !prev);
                     setNotificationsOpen(false);
                   }}
-                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
                   aria-label="Mailbox and communications"
                   title="Mailbox & Communications"
                 >
@@ -287,7 +287,7 @@ export function TopHeader({
                     setNotificationsOpen((prev) => !prev);
                     setMessagesOpen(false);
                   }}
-                  className="w-9 h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/60 dark:bg-neutral-800 backdrop-blur-md border border-white/70 dark:border-white/10 flex items-center justify-center text-neutral-700 dark:text-neutral-200 relative cursor-pointer active:scale-95 transition-all"
                   aria-label="Notifications"
                   title="Live Store Alerts & Notifications"
                 >
@@ -303,7 +303,7 @@ export function TopHeader({
                     setMessagesOpen(false);
                     setNotificationsOpen(false);
                   }}
-                  className="w-9 h-9 rounded-full bg-black text-white dark:bg-[#D7FF00] dark:text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black text-white dark:bg-[#D7FF00] dark:text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0"
                   aria-label="App Launcher"
                 >
                   <Grid3X3 className="w-4 h-4" />

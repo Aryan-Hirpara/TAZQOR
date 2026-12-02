@@ -615,14 +615,14 @@ export default function CustomerDetailClient({ id }: { id: string }) {
         </div>
 
         {/* History Tabs */}
-        <div className="bg-white/55 backdrop-blur-xl rounded-[28px] p-6 border border-white/65 shadow-none space-y-6">
-          <div className="flex items-center gap-2 border-b border-white/40 pb-3 overflow-x-auto no-scrollbar">
+        <div className="bg-white/55 backdrop-blur-xl rounded-[28px] p-4 sm:p-6 border border-white/65 shadow-none space-y-6">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 border-b border-white/40 pb-3">
             {(["invoices", "orders", "payments", "visits"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setActiveTab(tab)}
-                className={`px-4 py-2 text-xs font-normal rounded-full capitalize transition-all whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs font-normal rounded-full capitalize transition-all whitespace-nowrap cursor-pointer ${
                   activeTab === tab
                     ? "bg-black text-white shadow-sm"
                     : "text-neutral-600 hover:text-black hover:bg-white/60"

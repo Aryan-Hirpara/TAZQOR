@@ -17,6 +17,8 @@ import {
   ShieldAlert,
   Droplets,
   Pencil,
+  FlaskConical,
+  Check,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -65,6 +67,44 @@ interface StockMovement {
   batch_number: string;
   reason: string;
   ref_doc: string;
+}
+
+function BatchPackBadge({ batch }: { batch: BatchItem }) {
+  const vn = batch.variant_name?.toLowerCase() || "";
+  const sku = batch.sku?.toLowerCase() || "";
+  if (vn.includes("loose") || sku.includes("loose") || vn.includes("bulk")) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200 whitespace-nowrap shrink-0">
+        <Droplets className="w-3 h-3 shrink-0" />
+        <span>Loose Refill</span>
+      </span>
+    );
+  }
+  if (batch.packaging_type === "pouch" || vn.includes("pouch") || sku.includes("pch")) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap shrink-0">
+        <Package className="w-3 h-3 shrink-0" />
+        <span>Pouch Pack</span>
+      </span>
+    );
+  }
+  if (batch.packaging_type === "bottle" || vn.includes("bottle") || sku.includes("btl")) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200 whitespace-nowrap shrink-0">
+        <FlaskConical className="w-3 h-3 shrink-0" />
+        <span>Bottle Pack</span>
+      </span>
+    );
+  }
+  if (vn.includes("can")) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0">
+        <Boxes className="w-3 h-3 shrink-0" />
+        <span>Can Pack</span>
+      </span>
+    );
+  }
+  return null;
 }
 
 export default function InventoryPage() {
@@ -477,18 +517,18 @@ export default function InventoryPage() {
               <p className="text-sm text-neutral-900 font-normal mt-0.5">First-Expiry-First-Out</p>
               <p className="text-[10px] sm:text-[11px] text-emerald-800 font-light truncate">Automatic allocation on billing</p>
             </div>
-            <div className="w-10 h-10 rounded-full bg-[#E0FE52] text-black flex items-center justify-center font-normal shadow-sm">
-              ✓
+            <div className="w-10 h-10 rounded-full bg-[#E0FE52] text-black flex items-center justify-center font-normal shadow-sm shrink-0">
+              <Check className="w-4 h-4 stroke-[2.5]" />
             </div>
           </div>
         </div>
 
         {/* Action Controls & Navigation Tabs */}
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-          <div className="flex items-center gap-1.5 p-1 bg-white/55 backdrop-blur-md rounded-full border border-white/70 shadow-sm">
+        <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+          <div className="flex items-center gap-1.5 p-1 bg-white/55 backdrop-blur-md rounded-full border border-white/70 shadow-sm w-full sm:w-fit">
             <button
               onClick={() => setActiveTab("batches")}
-              className={`px-4 min-h-[44px] flex items-center justify-center text-xs font-light rounded-full transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-3.5 sm:px-4 min-h-[40px] flex items-center justify-center text-[11px] sm:text-xs font-light rounded-full transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === "batches"
                   ? "bg-black text-white font-normal shadow-sm"
                   : "text-neutral-700 hover:text-black"
@@ -498,7 +538,7 @@ export default function InventoryPage() {
             </button>
             <button
               onClick={() => setActiveTab("movements")}
-              className={`px-4 min-h-[44px] flex items-center justify-center text-xs font-light rounded-full transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-3.5 sm:px-4 min-h-[40px] flex items-center justify-center text-[11px] sm:text-xs font-light rounded-full transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === "movements"
                   ? "bg-black text-white font-normal shadow-sm"
                   : "text-neutral-700 hover:text-black"
@@ -508,39 +548,39 @@ export default function InventoryPage() {
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
             <Link
               href="/products/new"
-              className="flex items-center gap-1.5 px-4 h-10 rounded-full bg-white/70 text-neutral-800 border border-white/80 text-xs font-light shadow-sm hover:bg-black hover:text-white transition-all cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-3 sm:px-4 h-10 rounded-full bg-white/70 text-neutral-800 border border-white/80 text-xs font-light shadow-sm hover:bg-black hover:text-white transition-all cursor-pointer whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5 text-[#E0FE52]" />
+              <Plus className="w-3.5 h-3.5 text-[#E0FE52] shrink-0" />
               <span>Add New Product</span>
             </Link>
 
             <button
               type="button"
               onClick={() => setPackFromBulkOpen(true)}
-              className="flex items-center gap-1.5 px-4 h-10 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-normal shadow-sm transition-all cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-3 sm:px-4 h-10 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-normal shadow-sm transition-all cursor-pointer whitespace-nowrap"
             >
-              <Droplets className="w-3.5 h-3.5 text-[#E0FE52]" />
+              <Droplets className="w-3.5 h-3.5 text-[#E0FE52] shrink-0" />
               <span>Pack from Bulk</span>
             </button>
 
             <button
               type="button"
               onClick={() => setAdjustStockOpen(true)}
-              className="flex items-center gap-1.5 px-4 h-10 rounded-full bg-white/70 text-neutral-800 border border-white/80 text-xs font-light shadow-sm hover:bg-white transition-all"
+              className="flex items-center justify-center gap-1.5 px-3 sm:px-4 h-10 rounded-full bg-white/70 text-neutral-800 border border-white/80 text-xs font-light shadow-sm hover:bg-white transition-all whitespace-nowrap"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
               <span>Adjust Stock</span>
             </button>
 
             <button
               type="button"
               onClick={() => setReceiveStockOpen(true)}
-              className="flex items-center gap-1.5 px-5 h-10 rounded-full bg-black text-white text-xs font-normal shadow-md hover:scale-105 active:scale-95 transition-all"
+              className="flex items-center justify-center gap-1.5 px-3 sm:px-5 h-10 rounded-full bg-black text-white text-xs font-normal shadow-md hover:scale-105 active:scale-95 transition-all whitespace-nowrap"
             >
-              <Plus className="w-4 h-4 text-[#E0FE52]" />
+              <Plus className="w-4 h-4 text-[#E0FE52] shrink-0" />
               <span>Receive Stock</span>
             </button>
           </div>
@@ -558,7 +598,64 @@ export default function InventoryPage() {
               </span>
             </div>
 
-            <div className="table-wrapper">
+            {/* Mobile Batches List */}
+            <div className="md:hidden p-3 space-y-2.5">
+              {batches.map((b) => (
+                <div
+                  key={`m-${b.id}`}
+                  className="rounded-2xl bg-white/70 border border-white/90 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[11px] font-medium text-neutral-800 bg-white px-2 py-0.5 rounded-lg border border-black/10">
+                          {b.batch_number}
+                        </span>
+                        <BatchPackBadge batch={b} />
+                      </div>
+                      <p className="text-sm font-medium text-neutral-900 leading-snug">
+                        {b.product_name}
+                      </p>
+                      <p className="text-[11px] text-neutral-500 font-light">
+                        {b.variant_name} • <span className="font-mono">{b.sku}</span>
+                      </p>
+                    </div>
+                    <span className="font-semibold text-xs text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 whitespace-nowrap shrink-0">
+                      {b.qty_remaining} On Hand
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="bg-white/70 rounded-xl px-2.5 py-1.5">
+                      <span className="text-[10px] text-neutral-500 block">Cost / Total Value</span>
+                      <span className="font-medium text-neutral-900">
+                        {formatINR(b.cost_per_unit)} • {formatINR(b.qty_remaining * b.cost_per_unit)}
+                      </span>
+                    </div>
+                    <div className="bg-white/70 rounded-xl px-2.5 py-1.5">
+                      <span className="text-[10px] text-neutral-500 block">Received / Expiry</span>
+                      <span className="font-medium text-neutral-800">
+                        {b.qty_received} • <span className="text-emerald-700">{b.expiry_date}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {b.product_id && (
+                    <div className="flex justify-end pt-1 border-t border-black/5">
+                      <Link
+                        href={`/products/${b.product_id}/edit`}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white hover:bg-black text-neutral-800 hover:text-white border border-black/10 text-[11px] font-medium transition-colors"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Edit Product</span>
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block table-wrapper">
               <table className="w-full text-left text-xs">
                 <thead className="bg-white/40 border-b border-white/60 text-neutral-500 font-normal">
                   <tr>
@@ -577,30 +674,14 @@ export default function InventoryPage() {
                   {batches.map((b) => (
                     <tr key={b.id} className="hover:bg-white/40 transition-colors">
                       <td className="py-4 px-6">
-                        <span className="font-mono font-normal text-neutral-800 bg-white/70 px-2.5 py-1 rounded-lg border border-white/80">
+                        <span className="font-mono font-normal text-neutral-800 bg-white/70 px-2.5 py-1 rounded-lg border border-white/80 whitespace-nowrap">
                           {b.batch_number}
                         </span>
                       </td>
                       <td className="py-4 px-4">
                         <div className="font-normal text-neutral-900 flex items-center gap-1.5">
                           <span>{b.product_name}</span>
-                          {b.variant_name?.toLowerCase().includes("loose") || b.sku?.toLowerCase().includes("loose") || b.variant_name?.toLowerCase().includes("bulk") ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
-                              💧 Loose Refill
-                            </span>
-                          ) : b.packaging_type === "pouch" || b.variant_name?.toLowerCase().includes("pouch") || b.sku?.toLowerCase().includes("pch") ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
-                              📦 Pouch Pack
-                            </span>
-                          ) : b.packaging_type === "bottle" || b.variant_name?.toLowerCase().includes("bottle") || b.sku?.toLowerCase().includes("btl") ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
-                              🧴 Bottle Pack
-                            </span>
-                          ) : b.variant_name?.toLowerCase().includes("can") ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-200">
-                              🥫 Can Pack
-                            </span>
-                          ) : null}
+                          <BatchPackBadge batch={b} />
                         </div>
                         <div className="text-[11px] text-neutral-500 font-light">{b.variant_name} ({b.sku})</div>
                       </td>
@@ -645,7 +726,42 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="table-wrapper">
+            {/* Mobile Movements List */}
+            <div className="md:hidden p-3 space-y-2.5">
+              {movements.map((m) => (
+                <div
+                  key={`mm-${m.id}`}
+                  className="rounded-2xl bg-white/70 border border-white/90 p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-medium text-neutral-900 min-w-0">{m.product}</p>
+                    <span
+                      className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
+                        m.type.includes("in") ? "text-emerald-700" : "text-rose-600"
+                      }`}
+                    >
+                      {m.type.includes("in") ? `+${m.quantity}` : `-${m.quantity}`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-medium border capitalize ${
+                        m.type.includes("in")
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-100"
+                          : "bg-rose-50 text-rose-800 border-rose-100"
+                      }`}
+                    >
+                      {m.type}
+                    </span>
+                    <span className="font-mono text-neutral-500">{m.batch_number}</span>
+                    <span className="font-mono text-[10px] text-neutral-400">{m.date}</span>
+                  </div>
+                  <p className="text-[11px] text-neutral-600 font-light">{m.reason}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block table-wrapper">
               <table className="w-full text-left text-xs">
                 <thead className="bg-white/40 border-b border-white/60 text-neutral-500 font-normal">
                   <tr>

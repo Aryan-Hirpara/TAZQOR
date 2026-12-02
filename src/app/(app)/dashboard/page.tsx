@@ -381,7 +381,7 @@ export default function DashboardPage() {
           <Link
             href="/reports"
             data-notch-overlap="true"
-            className="hidden lg:flex absolute -bottom-5 right-5 w-10 h-10 xl:w-11 xl:h-11 rounded-full bg-black text-[#D7FF00] hover:scale-105 active:scale-95 ring-[6px] ring-[#D3C7BD] items-center justify-center transition-all z-20"
+            className="flex absolute -bottom-7 right-1 lg:-bottom-5 lg:right-5 w-10 h-10 xl:w-11 xl:h-11 rounded-full bg-black text-[#D7FF00] hover:scale-105 active:scale-95 ring-[6px] ring-[#D3C7BD] items-center justify-center transition-all z-20"
             title="View Profit Analysis"
             aria-label="View Profit Analysis"
           >

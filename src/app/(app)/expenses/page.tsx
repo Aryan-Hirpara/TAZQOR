@@ -219,17 +219,107 @@ export default function ExpensesPage() {
 
           <Link
             href="/expenses/new"
-            className="flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-black text-white text-xs sm:text-sm font-normal shadow-sm hover:scale-105 active:scale-95 transition-all shrink-0"
+            className="hidden md:flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-black text-white text-xs sm:text-sm font-normal shadow-sm hover:scale-105 active:scale-95 transition-all shrink-0"
           >
             <Plus className="w-4 h-4 text-[#E0FE52]" aria-hidden="true" />
             <span>Add Expense</span>
           </Link>
         </div>
 
-        {/* Expenses Table */}
+        {/* Expenses List / Table */}
         <div className="bg-white/55 backdrop-blur-xl rounded-[28px] border border-white/65 overflow-hidden shadow-none">
+          {/* Mobile Expense Cards */}
+          <div className="md:hidden p-3 space-y-2.5">
+            {loading ? (
+              <div className="py-10 text-center text-xs text-neutral-500">
+                Loading expenses...
+              </div>
+            ) : filteredExpenses.length === 0 ? (
+              <div className="py-10 text-center text-xs text-neutral-500">
+                No expenses recorded yet.
+              </div>
+            ) : (
+              filteredExpenses.map((exp) => (
+                <div
+                  key={`m-${exp.id}`}
+                  className="rounded-2xl bg-white/70 border border-white/90 p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-light text-neutral-500 block">
+                        {exp.date}
+                      </span>
+                      <p className="text-sm font-medium text-neutral-900 mt-0.5">
+                        {exp.expense_name}
+                      </p>
+                      {exp.description && (
+                        <p className="text-[11px] font-light text-neutral-500 mt-0.5">
+                          {exp.description}
+                        </p>
+                      )}
+                    </div>
+                    <span className="font-semibold text-sm text-rose-600 whitespace-nowrap shrink-0">
+                      {formatINR(exp.amount)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${
+                        PAYER_BADGE_CLASSES[exp.paid_by]
+                      }`}
+                    >
+                      Paid by {exp.paid_by}
+                    </span>
+                    <span className="text-neutral-600 font-light">
+                      {exp.payment_method}{exp.vendor ? ` • ${exp.vendor}` : ""}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1.5 border-t border-black/5">
+                    {exp.receipt_url && (
+                      <button
+                        type="button"
+                        onClick={() => setViewingBillExpense(exp)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-black/10 text-[11px] font-medium text-neutral-800 cursor-pointer"
+                      >
+                        {exp.bill_kind === "pdf" ? (
+                          <FileText className="w-3 h-3 text-rose-600" aria-hidden="true" />
+                        ) : (
+                          <ImageIcon className="w-3 h-3 text-neutral-700" aria-hidden="true" />
+                        )}
+                        <span>View Bill</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditingExpense(exp)}
+                      aria-label={`Edit ${exp.expense_name}`}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-black/10 text-[11px] font-medium text-neutral-800 cursor-pointer"
+                    >
+                      <Edit2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteError(null);
+                        setDeleteTarget(exp);
+                      }}
+                      aria-label={`Delete ${exp.expense_name}`}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-200/70 text-[11px] font-medium text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
           <div
-            className="table-wrapper"
+            className="hidden md:block table-wrapper"
             tabIndex={0}
             role="region"
             aria-label="Expenses table container"

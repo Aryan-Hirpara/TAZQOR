@@ -251,9 +251,66 @@ export default function PaymentsPage() {
           </Link>
         </div>
 
-        {/* Payments Table */}
+        {/* Payments List / Table */}
         <div className="bg-white/55 backdrop-blur-xl rounded-[28px] border border-white/65 overflow-hidden shadow-none">
-          <div className="table-wrapper">
+          {/* Mobile Payment Cards */}
+          <div className="md:hidden p-3 space-y-2.5">
+            {loading ? (
+              <div className="py-10 text-center text-xs text-neutral-500">
+                Loading payments...
+              </div>
+            ) : filteredPayments.length === 0 ? (
+              <div className="py-10 text-center text-xs text-neutral-500">
+                No payments recorded yet.
+              </div>
+            ) : (
+              filteredPayments.map((p) => (
+                <div
+                  key={`m-${p.id}`}
+                  className="rounded-2xl bg-white/70 border border-white/90 p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[11px] font-medium text-neutral-600 block">
+                        {p.id.length > 12 ? `RCPT-${p.id.slice(0, 6).toUpperCase()}` : p.id}
+                      </span>
+                      <p className="text-sm font-medium text-neutral-900 mt-0.5 truncate">
+                        {p.customer_name}
+                      </p>
+                    </div>
+                    <span className="font-semibold text-sm text-neutral-950 whitespace-nowrap shrink-0">
+                      +{formatINR(p.amount)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-600 pt-1 border-t border-black/5">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-1.5 capitalize">
+                        <CreditCard className="w-3 h-3 text-neutral-500 shrink-0" />
+                        <span>{p.method.replace("_", " ")}</span>
+                        <span>•</span>
+                        <span>{formatDate(p.payment_date)}</span>
+                      </div>
+                      <p className="text-[11px] text-neutral-500 font-light truncate">
+                        {p.allocated_to}{p.reference && p.reference !== "—" ? ` • ${p.reference}` : ""}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handlePrintReceipt(p)}
+                      className="inline-flex items-center justify-center gap-1 px-3 h-9 rounded-full bg-white text-neutral-800 text-xs font-medium hover:bg-black hover:text-white transition-all cursor-pointer border border-black/10 shrink-0"
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>Receipt</span>
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block table-wrapper">
             <table className="w-full text-left text-xs">
               <thead className="bg-white/40 border-b border-white/60 text-neutral-500 font-normal">
                 <tr>

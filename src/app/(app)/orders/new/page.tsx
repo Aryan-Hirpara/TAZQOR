@@ -10,6 +10,7 @@ import {
   ShoppingCart,
   AlertTriangle,
   CheckCircle2,
+  MapPin,
   Save,
   UserPlus,
 } from "lucide-react";
@@ -388,8 +389,9 @@ export default function NewOrderPage() {
                           {categoryMeta.label}
                         </span>
                         {selectedCustomerObj.city && (
-                          <span className="text-[11px] text-neutral-500 font-light">
-                            📍 {selectedCustomerObj.city}
+                          <span className="inline-flex items-center gap-1 text-[11px] text-neutral-500 font-light">
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            <span>{selectedCustomerObj.city}</span>
                           </span>
                         )}
                         <span className="text-[11px] text-neutral-500 font-light">
