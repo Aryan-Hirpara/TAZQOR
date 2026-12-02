@@ -21,8 +21,6 @@
 --      keys without modifying variant UUIDs (preserving batches, orders, invoices, combos).
 -- ============================================================
 
-BEGIN;
-
 ALTER TABLE product_variants DISABLE TRIGGER trg_variant_sku_permanence;
 
 DO $$
@@ -145,5 +143,3 @@ BEGIN
 END $$;
 
 ALTER TABLE product_variants ENABLE TRIGGER trg_variant_sku_permanence;
-
-COMMIT;
