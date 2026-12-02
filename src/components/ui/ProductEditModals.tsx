@@ -4,7 +4,13 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Lock, Save, X } from "lucide-react";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { Product, ProductVariant } from "@/lib/services/products";
-import { buildVariantSkusForProduct } from "@/lib/identifiers/codes";
+import { buildBaseProductSku } from "@/lib/identifiers/codes";
+import { generateVariantSku } from "@/lib/products/product-editor";
+import {
+  getVariantCategory,
+  resolveVariantPackagingType,
+} from "@/lib/products/variant-category";
+import type { PrePackedPackagingType } from "@/lib/products/tier-pricing";
 
 export interface CategoryChoice {
   id: string;
@@ -347,6 +353,25 @@ function EditVariantForm({
   const [packSize, setPackSize] = useState(
     isEdit && v ? v.pack_size || v.name || "" : ""
   );
+  const initialTier: "WS" | "RET" | "RSL" = (() => {
+    if (!isEdit || !v) return "RET";
+    const cat = getVariantCategory(v);
+    if (cat === "wholesaler") return "WS";
+    if (cat === "reseller") return "RSL";
+    return "RET";
+  })();
+  const initialPkg: PrePackedPackagingType = (() => {
+    if (v) {
+      const resolved = resolveVariantPackagingType(v);
+      if (resolved) return resolved;
+    }
+    const hint = `${state.product.name || ""} ${state.product.category_name || ""}`.toLowerCase();
+    return hint.includes("laundry") ? "pouch" : "bottle";
+  })();
+
+  const [customerTier, setCustomerTier] = useState<"WS" | "RET" | "RSL">(initialTier);
+  const [packagingType, setPackagingType] = useState<PrePackedPackagingType>(initialPkg);
+
   const [displayName, setDisplayName] = useState(
     isEdit && v && v.name && v.name !== v.pack_size ? v.name : ""
   );
@@ -360,26 +385,34 @@ function EditVariantForm({
     [state.product.variants]
   );
 
+  const baseSku = (
+    state.product.sku || buildBaseProductSku(state.product.name)
+  ).toUpperCase();
+
+  const buildSuggestedSku = (
+    cap: string,
+    tier: "WS" | "RET" | "RSL",
+    pkg: PrePackedPackagingType
+  ) => {
+    const base = generateVariantSku(baseSku, tier, cap || "STD", pkg);
+    if (!existingProductSkus.has(base.toUpperCase())) return base;
+    let suffix = 2;
+    while (existingProductSkus.has(`${base}-V${suffix}`.toUpperCase())) {
+      suffix += 1;
+    }
+    return `${base}-V${suffix}`;
+  };
+
   const [sku, setSku] = useState(
-    isEdit && v
-      ? v.sku || ""
-      : buildVariantSkusForProduct({
-          productName: state.product.name,
-          variants: [{ pack_size: "", name: "" }],
-          existingCatalogSkus: existingProductSkus,
-        })[0]
+    isEdit && v ? v.sku || "" : buildSuggestedSku("", initialTier, initialPkg)
   );
   const [skuManuallyEdited, setSkuManuallyEdited] = useState(false);
 
   useEffect(() => {
     if (isEdit || skuManuallyEdited) return;
-    const nextSuggested = buildVariantSkusForProduct({
-      productName: state.product.name,
-      variants: [{ pack_size: packSize || "STD", name: displayName }],
-      existingCatalogSkus: existingProductSkus,
-    })[0];
-    setSku(nextSuggested);
-  }, [isEdit, skuManuallyEdited, state.product.name, packSize, displayName, existingProductSkus]);
+    setSku(buildSuggestedSku(packSize, customerTier, packagingType));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEdit, skuManuallyEdited, baseSku, packSize, customerTier, packagingType, existingProductSkus]);
   const [costPrice, setCostPrice] = useState(
     isEdit && v ? String(v.cost_price ?? 0) : ""
   );
@@ -393,12 +426,20 @@ function EditVariantForm({
     isEdit && v ? String(v.current_stock ?? 0) : "0"
   );
 
+  const defaultTierSuffix = () => {
+    const pkgWord = packagingType === "bottle" ? "Bottle" : "Pouch";
+    if (customerTier === "WS") return `Wholesale WP • ${pkgWord}`;
+    if (customerTier === "RSL") return `Reseller WOP • ${pkgWord}`;
+    return `Retail WOP • ${pkgWord}`;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!packSize.trim() || !sku.trim() || sellingPrice === "") return;
+    const computedDefaultName = `${packSize.trim()} (${defaultTierSuffix()})`;
     await onSave({
       pack_size: packSize.trim(),
-      name: (displayName.trim() || packSize).trim(),
+      name: displayName.trim() || (isEdit ? packSize.trim() : computedDefaultName),
       sku: sku.trim(),
       cost_price: Number(costPrice) || 0,
       selling_price: Number(sellingPrice) || 0,
@@ -409,6 +450,41 @@ function EditVariantForm({
 
   return (
       <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        {!isEdit && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="min-w-0">
+              <label htmlFor="var-customer-tier" className="block text-xs font-medium text-neutral-700 mb-1.5">
+                Customer Category *
+              </label>
+              <StyledSelect
+                id="var-customer-tier"
+                value={customerTier}
+                onChange={(e) => setCustomerTier(e.target.value as "WS" | "RET" | "RSL")}
+                className="w-full h-10 py-0 pl-3.5 text-xs bg-neutral-50 border-neutral-200 font-normal"
+              >
+                <option value="RET">Retailer (No Pkg)</option>
+                <option value="WS">Wholesaler (With Pkg)</option>
+                <option value="RSL">Reseller (No Pkg)</option>
+              </StyledSelect>
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="var-pkg-type" className="block text-xs font-medium text-neutral-700 mb-1.5">
+                Packaging Type *
+              </label>
+              <StyledSelect
+                id="var-pkg-type"
+                value={packagingType}
+                onChange={(e) => setPackagingType(e.target.value as PrePackedPackagingType)}
+                className="w-full h-10 py-0 pl-3.5 text-xs bg-neutral-50 border-neutral-200 font-normal"
+              >
+                <option value="bottle">Bottle Packaging (BTL)</option>
+                <option value="pouch">Pouch Packaging (PCH)</option>
+              </StyledSelect>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="min-w-0">
             <label htmlFor="var-pack-size" className="block text-xs font-medium text-neutral-700 mb-1.5">

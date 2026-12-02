@@ -870,7 +870,7 @@ export default function InventoryPage() {
                     if (autoBatchMode) return;
                     setReceiveForm({ ...receiveForm, batch_number: e.target.value.toUpperCase() });
                   }}
-                  placeholder="e.g. STK-DW-250M-2611-01"
+                  placeholder="e.g. STK-DW-250ML-RET-BTL-2612-01"
                   required
                   className={`w-full h-11 px-4 text-xs font-mono rounded-full border border-neutral-200/80 focus:outline-none focus:ring-2 focus:ring-[#D4F732] ${
                     autoBatchMode
@@ -1108,7 +1108,7 @@ export default function InventoryPage() {
                   .filter((v) => v.id !== packForm.source_variant_id)
                   .map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.prodName} — {v.packSize} ({v.sku})
+                      {v.prodName} — {v.name || v.packSize} ({v.sku})
                     </option>
                   ))}
               </StyledSelect>

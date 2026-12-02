@@ -26,6 +26,7 @@ import {
   computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
+  formatVariantPackDisplay,
   getCategoryVariantSellingPrice,
   supportsGeneralPackaging,
 } from "@/lib/products/variant-category";
@@ -117,6 +118,7 @@ export default function NewOrderPage() {
               reseller_price: v.reseller_price,
               current_stock: Number(v.current_stock) || 0,
               is_combo: v.is_combo,
+              packaging_type: v.packaging_type ?? null,
             });
           }
         }
@@ -476,7 +478,7 @@ export default function NewOrderPage() {
                               const catPrice = getCategoryVariantSellingPrice(p, activeCategory);
                               return (
                                 <option key={p.variant_id} value={p.variant_id}>
-                                  {p.prod_name} — {p.pack} ({formatINR(catPrice)})
+                                  {p.prod_name} — {formatVariantPackDisplay(p)} ({formatINR(catPrice)})
                                 </option>
                               );
                             })}

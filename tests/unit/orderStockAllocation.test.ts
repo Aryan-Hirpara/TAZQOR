@@ -142,4 +142,39 @@ describe("order delivery stock allocation", () => {
       expect(result.error).toContain("Short by 1 pack(s)");
     }
   });
+
+  it("does not deduct sealed Bottle inventory to fulfill a Pouch order (and vice versa)", () => {
+    const retPouch: AllocationVariantMeta = {
+      id: "dw-ret-pch",
+      product_id: "prod-dw",
+      sku: "TQR-DW-250ML-RET-PCH",
+      name: "250ml (Retail WOP • Pouch)",
+      pack_size: "250ml",
+      product_name: "Dish wash ( lemon )",
+    };
+    const wsBottle: AllocationVariantMeta = {
+      id: "dw-ws-btl",
+      product_id: "prod-dw",
+      sku: "TQR-DW-250ML-WS-BTL",
+      name: "250ml (Wholesale WP • Bottle)",
+      pack_size: "250ml",
+      product_name: "Dish wash ( lemon )",
+    };
+
+    const result = allocateOrderDeliveryStock({
+      deductions: [
+        { invoiceItemId: "oi-1", targetVariantId: "dw-ret-pch", quantity: 2, isComboComponent: false },
+      ],
+      variantMetaById: new Map([
+        ["dw-ret-pch", retPouch],
+        ["dw-ws-btl", wsBottle],
+      ]),
+      variantsByProductId: new Map([["prod-dw", [retPouch, wsBottle]]]),
+      batchesByVariant: new Map([
+        ["dw-ws-btl", [{ batch_id: "b-btl", product_variant_id: "dw-ws-btl", remaining: 10 }]],
+      ]),
+    });
+
+    expect(result.ok).toBe(false);
+  });
 });

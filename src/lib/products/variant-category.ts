@@ -13,6 +13,7 @@ export interface CategoryVariantLike {
   reseller_price?: number;
   current_stock: number;
   is_combo?: boolean;
+  packaging_type?: PrePackedPackagingType | null;
 }
 
 export type VariantTargetCategory = CustomerCategory | "universal";
@@ -28,19 +29,28 @@ export function isInternalStockVariant(v: Pick<CategoryVariantLike, "sku" | "nam
   const nameLower = (v.name || "").trim().toLowerCase();
   return (
     isBulkLiquidVariant(v) ||
-    skuUpper.includes("-STK-") ||
+    /(?:^|-)STK(?:$|-)/.test(skuUpper) ||
     nameLower.includes("(pre-packed")
   );
 }
 
 /**
- * Resolves the physical packaging type ("pouch" | "bottle") for a ready-made stock variant
- * using explicit `pre_packed_meta` entries first, then SKU/name markers.
+ * Resolves the physical packaging type ("pouch" | "bottle") for a variant
+ * using explicit `packaging_type` / `pre_packed_meta` entries first, then SKU/name markers.
  */
 export function resolveVariantPackagingType(
-  v: { sku?: string | null; name?: string | null; pack_size?: string | null },
+  v: {
+    sku?: string | null;
+    name?: string | null;
+    pack_size?: string | null;
+    packaging_type?: PrePackedPackagingType | null;
+  },
   prePackedMeta?: Record<string, PrePackedPackagingType>
 ): PrePackedPackagingType | null {
+  if (v.packaging_type === "pouch" || v.packaging_type === "bottle") {
+    return v.packaging_type;
+  }
+
   const skuUpper = (v.sku || "").trim().toUpperCase();
   if (skuUpper && prePackedMeta) {
     const direct = prePackedMeta[skuUpper];
@@ -48,14 +58,54 @@ export function resolveVariantPackagingType(
   }
 
   const combinedLower = `${v.sku || ""} ${v.name || ""} ${v.pack_size || ""}`.toLowerCase();
-  if (skuUpper.includes("-PCH-") || combinedLower.includes("pouch")) {
+  if (/(?:^|-)PCH(?:$|-)/.test(skuUpper) || combinedLower.includes("pouch")) {
     return "pouch";
   }
-  if (skuUpper.includes("-BTL-") || combinedLower.includes("bottle")) {
+  if (/(?:^|-)BTL(?:$|-)/.test(skuUpper) || combinedLower.includes("bottle")) {
     return "bottle";
   }
 
   return null;
+}
+
+/**
+ * Returns true when two variants can physically share pre-packed inventory
+ * (i.e. neither specifies conflicting Pouch vs Bottle packaging).
+ */
+export function arePackagingTypesCompatible(
+  a: { sku?: string | null; name?: string | null; pack_size?: string | null; packaging_type?: PrePackedPackagingType | null },
+  b: { sku?: string | null; name?: string | null; pack_size?: string | null; packaging_type?: PrePackedPackagingType | null },
+  prePackedMeta?: Record<string, PrePackedPackagingType>
+): boolean {
+  const pkgA = resolveVariantPackagingType(a, prePackedMeta);
+  const pkgB = resolveVariantPackagingType(b, prePackedMeta);
+  if (pkgA && pkgB && pkgA !== pkgB) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Formats a concise human-readable pack label including container type ("Pouch" / "Bottle")
+ * for Order, Invoice, and Combo dropdown selectors.
+ */
+export function formatVariantPackDisplay(
+  v: {
+    pack_size?: string | null;
+    name?: string | null;
+    sku?: string | null;
+    packaging_type?: PrePackedPackagingType | null;
+    is_combo?: boolean;
+  },
+  prePackedMeta?: Record<string, PrePackedPackagingType>
+): string {
+  const base = (v.pack_size || v.name || "Standard").trim();
+  if (v.is_combo) return base;
+  const pkg = resolveVariantPackagingType(v, prePackedMeta);
+  if (!pkg) return base;
+  const pkgWord = pkg === "pouch" ? "Pouch" : "Bottle";
+  if (base.toLowerCase().includes(pkg)) return base;
+  return `${base} • ${pkgWord}`;
 }
 
 export function getVariantCategory(
@@ -64,13 +114,13 @@ export function getVariantCategory(
   const skuUpper = (v.sku || "").trim().toUpperCase();
   const nameLower = (v.name || "").trim().toLowerCase();
 
-  if (skuUpper.includes("-WS-") || nameLower.includes("(wholesale")) {
+  if (/(?:^|-)WS(?:$|-)/.test(skuUpper) || nameLower.includes("(wholesale")) {
     return "wholesaler";
   }
-  if (skuUpper.includes("-RET-") || nameLower.includes("(retail")) {
+  if (/(?:^|-)RET(?:$|-)/.test(skuUpper) || nameLower.includes("(retail")) {
     return "retailer";
   }
-  if (skuUpper.includes("-RSL-") || nameLower.includes("(reseller")) {
+  if (/(?:^|-)RSL(?:$|-)/.test(skuUpper) || nameLower.includes("(reseller")) {
     return "reseller";
   }
   return "universal";
@@ -202,7 +252,11 @@ export function computeEffectiveVariantStock<T extends CategoryVariantLike>(
     }
 
     const sibPackKey = normalizePackSizeKey(v.pack_size || v.name);
-    if (targetPackKey && sibPackKey === targetPackKey) {
+    if (
+      targetPackKey &&
+      sibPackKey === targetPackKey &&
+      arePackagingTypesCompatible(target, v)
+    ) {
       siblingPackStock += vStock;
     }
   }
@@ -235,12 +289,33 @@ export function findMatchingVariantForCategory<T extends CategoryVariantLike>(
   if (exactIdMatch) return exactIdMatch;
 
   const targetKey = normalizePackSizeKey(currentVariant.pack_size || currentVariant.name);
+  const targetPkg = resolveVariantPackagingType(currentVariant);
+
+  if (targetPkg) {
+    const sameProdSameSizeAndPkg = eligible.find(
+      (v) =>
+        v.product_id === currentVariant.product_id &&
+        normalizePackSizeKey(v.pack_size || v.name) === targetKey &&
+        resolveVariantPackagingType(v) === targetPkg
+    );
+    if (sameProdSameSizeAndPkg) return sameProdSameSizeAndPkg;
+  }
+
   const sameProdSameSize = eligible.find(
     (v) =>
       v.product_id === currentVariant.product_id &&
       normalizePackSizeKey(v.pack_size || v.name) === targetKey
   );
   if (sameProdSameSize) return sameProdSameSize;
+
+  if (targetPkg) {
+    const sameProdSamePkg = eligible.find(
+      (v) =>
+        v.product_id === currentVariant.product_id &&
+        resolveVariantPackagingType(v) === targetPkg
+    );
+    if (sameProdSamePkg) return sameProdSamePkg;
+  }
 
   const sameProd = eligible.find((v) => v.product_id === currentVariant.product_id);
   if (sameProd) return sameProd;

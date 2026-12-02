@@ -68,6 +68,43 @@ describe("TAZQOR Standardized Identifiers", () => {
       expect(catalogCollision).toEqual(["TQR-DW-ORA-250M"]);
       expect(deriveScentCode("Rose")).toBe("ROS");
     });
+
+    it("builds standardized 4-part TQR-[PROD]-[SIZE]-[CUST]-[PKG] SKUs and extracts batch prefixes", () => {
+      expect(
+        buildVariantSku({
+          productName: "White Phenyl ( kapur )",
+          packSize: "1L",
+          customerCategory: "retailer",
+          packagingType: "bottle",
+        })
+      ).toBe("TQR-WP-1L-RET-BTL");
+
+      expect(
+        buildVariantSku({
+          productName: "Laundry Liquid",
+          packSize: "1L",
+          customerCategory: "wholesaler",
+          packagingType: "pouch",
+        })
+      ).toBe("TQR-LL-1L-WS-PCH");
+
+      expect(
+        buildVariantSku({
+          productName: "Dish wash ( lemon )",
+          packSize: "250ml",
+          customerCategory: "reseller",
+          packagingType: "bottle",
+        })
+      ).toBe("TQR-DW-250ML-RSL-BTL");
+
+      expect(
+        extractBatchPrefix({
+          variantSku: "TQR-WP-1L-RET-BTL",
+          productName: "White Phenyl ( kapur )",
+          packSize: "1L",
+        })
+      ).toBe("WP-1L-RET-BTL");
+    });
   });
 
   describe("Stock Batch Number Formatting", () => {

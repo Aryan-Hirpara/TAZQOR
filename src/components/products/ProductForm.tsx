@@ -38,7 +38,10 @@ import {
   type PrePackedStockRow,
 } from "@/lib/products/product-editor";
 import type { PrePackedPackagingType } from "@/lib/products/tier-pricing";
-import { isInternalStockVariant } from "@/lib/products/variant-category";
+import {
+  formatVariantPackDisplay,
+  isInternalStockVariant,
+} from "@/lib/products/variant-category";
 import {
   createProduct,
   getProductForEdit,
@@ -65,6 +68,7 @@ interface CatalogVariantOption {
   categoryName: string;
   packSize: string;
   sku: string;
+  packagingType?: PrePackedPackagingType | null;
   costPrice: number;
   sellingPrice: number;
   taxRate: number;
@@ -79,11 +83,12 @@ const TIER_UI_CONFIG: Record<
     code: "WS" | "RET" | "RSL";
     label: string;
     badge: string;
-    addLabel: string;
-    emptyText: string;
+    pouchEmptyText: string;
+    bottleEmptyText: string;
     reminder: string;
     capacityPlaceholder: string;
-    skuPlaceholder: string;
+    pouchSkuPlaceholder: string;
+    bottleSkuPlaceholder: string;
     costPlaceholder: string;
     sellPlaceholder: string;
     Icon: typeof Building2;
@@ -93,11 +98,12 @@ const TIER_UI_CONFIG: Record<
     code: "WS",
     label: "Wholesaler",
     badge: "With Pkg",
-    addLabel: "Add Wholesale Package",
-    emptyText: 'No wholesaler packages added. Click "Add Wholesale Package" above to create one.',
-    reminder: "Wholesalers buy With Packaging (WP). Enter total package cost and selling price.",
-    capacityPlaceholder: "e.g. 5 Liters Can",
-    skuPlaceholder: "e.g. TQR-LL-WS-5LCAN",
+    pouchEmptyText: 'No pouch packages added for Wholesaler yet.',
+    bottleEmptyText: 'No bottle packages added for Wholesaler yet.',
+    reminder: "Wholesalers buy With Packaging (WP). Add Pouch and/or Bottle package prices below.",
+    capacityPlaceholder: "e.g. 1L or 5L",
+    pouchSkuPlaceholder: "e.g. TQR-LL-1L-WS-PCH",
+    bottleSkuPlaceholder: "e.g. TQR-DW-250ML-WS-BTL",
     costPlaceholder: "240.00",
     sellPlaceholder: "275.00",
     Icon: Building2,
@@ -106,11 +112,12 @@ const TIER_UI_CONFIG: Record<
     code: "RET",
     label: "Retailer",
     badge: "No Pkg",
-    addLabel: "Add Retail Package",
-    emptyText: 'No retailer packages added. Click "Add Retail Package" above to create one.',
-    reminder: "Retailers buy Without Packaging (WOP). Enter total package cost and selling price.",
-    capacityPlaceholder: "e.g. 5 Liters",
-    skuPlaceholder: "e.g. TQR-LL-RET-5L",
+    pouchEmptyText: 'No pouch packages added for Retailer yet.',
+    bottleEmptyText: 'No bottle packages added for Retailer yet.',
+    reminder: "Retailers buy Without Packaging (WOP). Add Pouch and/or Bottle package prices below.",
+    capacityPlaceholder: "e.g. 1L or 250ml",
+    pouchSkuPlaceholder: "e.g. TQR-LL-1L-RET-PCH",
+    bottleSkuPlaceholder: "e.g. TQR-WP-1L-RET-BTL",
     costPlaceholder: "234.00",
     sellPlaceholder: "310.00",
     Icon: Store,
@@ -119,11 +126,12 @@ const TIER_UI_CONFIG: Record<
     code: "RSL",
     label: "Reseller",
     badge: "No Pkg",
-    addLabel: "Add Reseller Package",
-    emptyText: 'No reseller packages added. Click "Add Reseller Package" above to create one.',
-    reminder: "Resellers buy Without Packaging (WOP). Enter total package cost and selling price.",
-    capacityPlaceholder: "e.g. 5 Liters",
-    skuPlaceholder: "e.g. TQR-LL-RSL-5L",
+    pouchEmptyText: 'No pouch packages added for Reseller yet.',
+    bottleEmptyText: 'No bottle packages added for Reseller yet.',
+    reminder: "Resellers buy Without Packaging (WOP). Add Pouch and/or Bottle package prices below.",
+    capacityPlaceholder: "e.g. 5L or 25L",
+    pouchSkuPlaceholder: "e.g. TQR-LL-5L-RSL-PCH",
+    bottleSkuPlaceholder: "e.g. TQR-DW-1L-RSL-BTL",
     costPlaceholder: "234.00",
     sellPlaceholder: "280.00",
     Icon: Handshake,
@@ -201,21 +209,9 @@ export function ProductForm({ productId }: { productId?: string }) {
   // SECTION 2: Customer Categories Packaging & Offerings
   const [activeCategoryTab, setActiveCategoryTab] = useState<TierKey>("wholesaler");
 
-  const [wholesalerPackages, setWholesalerPackages] = useState<CategoryPackageRow[]>(() =>
-    isEditMode
-      ? []
-      : [{ id: "ws-1", capacity: "", sku: "", skuManual: false, cost_price: "", selling_price: "" }]
-  );
-  const [retailerPackages, setRetailerPackages] = useState<CategoryPackageRow[]>(() =>
-    isEditMode
-      ? []
-      : [{ id: "ret-1", capacity: "", sku: "", skuManual: false, cost_price: "", selling_price: "" }]
-  );
-  const [resellerPackages, setResellerPackages] = useState<CategoryPackageRow[]>(() =>
-    isEditMode
-      ? []
-      : [{ id: "rsl-1", capacity: "", sku: "", skuManual: false, cost_price: "", selling_price: "" }]
-  );
+  const [wholesalerPackages, setWholesalerPackages] = useState<CategoryPackageRow[]>([]);
+  const [retailerPackages, setRetailerPackages] = useState<CategoryPackageRow[]>([]);
+  const [resellerPackages, setResellerPackages] = useState<CategoryPackageRow[]>([]);
 
   // Combo mode state
   const [comboVariantId, setComboVariantId] = useState<string | undefined>(undefined);
@@ -280,6 +276,7 @@ export function ProductForm({ productId }: { productId?: string }) {
               categoryName: product.category_name || "Uncategorised",
               packSize: variant.pack_size || variant.name || variant.sku,
               sku: variant.sku,
+              packagingType: variant.packaging_type ?? null,
               costPrice: Number(variant.cost_price) || 0,
               sellingPrice: Number(variant.selling_price) || 0,
               taxRate: Number(variant.tax_rate) || 0,
@@ -381,7 +378,10 @@ export function ProductForm({ productId }: { productId?: string }) {
     const syncTierSkus = (prev: CategoryPackageRow[], code: "WS" | "RET" | "RSL") =>
       prev.map((item) =>
         !item.skuManual && item.capacity.trim()
-          ? { ...item, sku: generateVariantSku(baseSku, code, item.capacity) }
+          ? {
+              ...item,
+              sku: generateVariantSku(baseSku, code, item.capacity, item.packagingType),
+            }
           : item
       );
 
@@ -481,13 +481,14 @@ export function ProductForm({ productId }: { productId?: string }) {
     reseller: [resellerPackages, setResellerPackages],
   };
 
-  const addTierRow = (tier: TierKey) => {
+  const addTierRow = (tier: TierKey, packagingType: PrePackedPackagingType) => {
     const [, setter] = tierStateMap[tier];
     const code = TIER_UI_CONFIG[tier].code.toLowerCase();
     setter((prev) => [
       ...prev,
       {
-        id: `${code}-${Date.now()}-${prev.length}`,
+        id: `${code}-${packagingType}-${Date.now()}-${prev.length}`,
+        packagingType,
         capacity: "",
         sku: "",
         skuManual: false,
@@ -508,9 +509,9 @@ export function ProductForm({ productId }: { productId?: string }) {
     setter((prev) => {
       const copy = [...prev];
       const item = { ...copy[idx], ...patch };
-      if (patch.capacity !== undefined && !item.skuManual) {
-        item.sku = patch.capacity.trim()
-          ? generateVariantSku(form.sku, code, patch.capacity)
+      if ((patch.capacity !== undefined || patch.packagingType !== undefined) && !item.skuManual) {
+        item.sku = item.capacity.trim()
+          ? generateVariantSku(form.sku, code, item.capacity, item.packagingType)
           : "";
       }
       copy[idx] = item;
@@ -983,7 +984,11 @@ export function ProductForm({ productId }: { productId?: string }) {
                         <option value="">Select Catalog Product</option>
                         {catalogVariants.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.productName} — {item.packSize}
+                            {item.productName} — {formatVariantPackDisplay({
+                              pack_size: item.packSize,
+                              sku: item.sku,
+                              packaging_type: item.packagingType,
+                            })}
                           </option>
                         ))}
                       </StyledSelect>
@@ -1303,13 +1308,14 @@ export function ProductForm({ productId }: { productId?: string }) {
                   </div>
                 </div>
 
-                {/* Category Switcher Tabs & Add Button */}
+                {/* Category Switcher Tabs */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex flex-wrap sm:inline-flex items-center gap-1.5 p-1.5 bg-black/[0.04] rounded-[22px] sm:rounded-full w-full sm:w-fit">
                     {(["wholesaler", "retailer", "reseller"] as const).map((tierKey) => {
                       const cfg = TIER_UI_CONFIG[tierKey];
                       const Icon = cfg.Icon;
                       const isActive = activeCategoryTab === tierKey;
+                      const [tierList] = tierStateMap[tierKey];
                       return (
                         <button
                           key={tierKey}
@@ -1329,20 +1335,12 @@ export function ProductForm({ productId }: { productId?: string }) {
                             }`}
                           >
                             {cfg.badge}
+                            {tierList.length > 0 ? ` • ${tierList.length}` : ""}
                           </span>
                         </button>
                       );
                     })}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => addTierRow(activeCategoryTab)}
-                    className="h-10 px-4 rounded-full bg-black text-white text-xs font-medium hover:bg-neutral-800 transition-all cursor-pointer flex items-center justify-center gap-1.5 shrink-0 shadow-sm"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{activeTierCfg.addLabel}</span>
-                  </button>
                 </div>
 
                 {/* Sub-label reminder */}
@@ -1353,148 +1351,205 @@ export function ProductForm({ productId }: { productId?: string }) {
                   </span>
                 </div>
 
-                {/* Active Tier Packages List */}
-                <div className="space-y-3">
-                  {activeTierRows.length === 0 ? (
-                    <div className="p-8 rounded-[22px] border border-dashed border-black/10 text-center text-xs text-neutral-400 bg-white/40">
-                      {activeTierCfg.emptyText}
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {activeTierRows.map((pkg, idx) => {
-                        const rowHasAnyData =
-                          pkg.capacity.trim().length > 0 ||
-                          pkg.cost_price !== "" ||
-                          pkg.selling_price !== "";
-                        return (
-                          <div
-                            key={pkg.id || idx}
-                            className="p-4 rounded-[22px] bg-white/70 border border-black/5 hover:border-black/10 transition-all grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
-                          >
-                            <div className="sm:col-span-4 min-w-0">
-                              <label className="block text-xs font-normal text-neutral-700 mb-1.5">
-                                Package Capacity / Size *
-                              </label>
-                              <input
-                                type="text"
-                                required={rowHasAnyData || activeTierRows.length > 1}
-                                value={pkg.capacity}
-                                onChange={(e) =>
-                                  updateTierRow(activeCategoryTab, idx, { capacity: e.target.value })
-                                }
-                                placeholder={activeTierCfg.capacityPlaceholder}
-                                className="w-full h-11 px-4 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
-                              />
-                            </div>
+                {/* Active Tier Packages Categorized by Pouch & Bottle */}
+                <div className="space-y-4">
+                  {(["pouch", "bottle"] as const).map((pkgType) => {
+                    const pkgUi = PRE_PACKED_UI_CONFIG[pkgType];
+                    const indexedRows = activeTierRows
+                      .map((pkg, idx) => ({ pkg, idx }))
+                      .filter(({ pkg }) => pkg.packagingType === pkgType);
+                    const emptyMsg =
+                      pkgType === "pouch"
+                        ? activeTierCfg.pouchEmptyText
+                        : activeTierCfg.bottleEmptyText;
+                    const skuPlaceholder =
+                      pkgType === "pouch"
+                        ? activeTierCfg.pouchSkuPlaceholder
+                        : activeTierCfg.bottleSkuPlaceholder;
 
-                            <div className="sm:col-span-3 min-w-0">
-                              <div className="flex items-center justify-between mb-1.5">
-                                <label className="text-xs font-normal text-neutral-700">
-                                  Variant SKU
-                                </label>
-                                <span className="text-[10px] text-neutral-400">
-                                  {pkg.variantId
-                                    ? pkg.preserveUniversal
-                                      ? "Universal • Locked"
-                                      : "Locked"
-                                    : pkg.preserveUniversal
-                                    ? "Universal"
-                                    : "Auto"}
-                                </span>
-                              </div>
-                              <input
-                                type="text"
-                                readOnly={Boolean(pkg.variantId)}
-                                title={
-                                  pkg.variantId
-                                    ? "Existing variant SKUs are permanent after creation"
-                                    : undefined
-                                }
-                                value={pkg.sku}
-                                onChange={(e) => {
-                                  if (pkg.variantId) return;
-                                  updateTierRow(activeCategoryTab, idx, {
-                                    sku: e.target.value.toUpperCase(),
-                                    skuManual: true,
-                                  });
-                                }}
-                                placeholder={activeTierCfg.skuPlaceholder}
-                                className={`w-full h-11 px-4 text-xs font-mono rounded-full border border-black/10 focus:outline-none focus:ring-2 focus:ring-[#D4F732] ${
-                                  pkg.variantId
-                                    ? "bg-neutral-100/80 text-neutral-500 cursor-not-allowed"
-                                    : "bg-white/85 text-neutral-800"
-                                }`}
-                              />
-                            </div>
-
-                            <div className="sm:col-span-2 min-w-0">
-                              <label className="block text-xs font-normal text-neutral-700 mb-1.5">
-                                Cost Price (₹) *
-                              </label>
-                              <div className="relative">
-                                <span className="absolute left-3.5 top-3 text-xs text-neutral-400 select-none">
-                                  ₹
-                                </span>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  required={rowHasAnyData}
-                                  value={pkg.cost_price}
-                                  onChange={(e) =>
-                                    updateTierRow(activeCategoryTab, idx, {
-                                      cost_price:
-                                        e.target.value === "" ? "" : Number(e.target.value),
-                                    })
-                                  }
-                                  placeholder={activeTierCfg.costPlaceholder}
-                                  className="w-full h-11 pl-7 pr-3 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="sm:col-span-2 min-w-0">
-                              <label className="block text-xs font-normal text-neutral-700 mb-1.5">
-                                Selling Price (₹) *
-                              </label>
-                              <div className="relative">
-                                <span className="absolute left-3.5 top-3 text-xs text-neutral-400 select-none">
-                                  ₹
-                                </span>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  required={rowHasAnyData}
-                                  value={pkg.selling_price}
-                                  onChange={(e) =>
-                                    updateTierRow(activeCategoryTab, idx, {
-                                      selling_price:
-                                        e.target.value === "" ? "" : Number(e.target.value),
-                                    })
-                                  }
-                                  placeholder={activeTierCfg.sellPlaceholder}
-                                  className="w-full h-11 pl-7 pr-3 text-xs font-semibold bg-white/85 rounded-full border border-black/10 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="sm:col-span-1 flex items-center justify-end sm:pt-6">
-                              <button
-                                type="button"
-                                onClick={() => removeTierRow(activeCategoryTab, idx)}
-                                aria-label="Remove package row"
-                                className="w-10 h-10 rounded-full flex items-center justify-center text-neutral-400 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
-                                title="Remove package"
+                    return (
+                      <div
+                        key={pkgType}
+                        className="p-4 sm:p-5 rounded-[22px] bg-white/60 border border-black/5 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap shrink-0 ${pkgUi.pillClass}`}
                               >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                                {pkgType === "bottle" ? (
+                                  <FlaskConical className="w-3 h-3 shrink-0" />
+                                ) : (
+                                  <Package className="w-3 h-3 shrink-0" />
+                                )}
+                                <span>{pkgUi.label}</span>
+                              </span>
+                              {indexedRows.length > 0 && (
+                                <span className="px-2 py-0.5 rounded-full bg-black/[0.06] text-neutral-700 text-[10px] font-medium whitespace-nowrap shrink-0">
+                                  {indexedRows.length} {indexedRows.length === 1 ? "pack" : "packs"}
+                                </span>
+                              )}
                             </div>
+                            <p className="text-[11px] text-neutral-500 font-light">
+                              {pkgUi.badgeLabel} offerings for {activeTierCfg.label} customers
+                            </p>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+
+                          <button
+                            type="button"
+                            onClick={() => addTierRow(activeCategoryTab, pkgType)}
+                            aria-label={`Add ${activeTierCfg.label} ${pkgUi.badgeLabel} Package`}
+                            className="self-start sm:self-auto flex items-center gap-1.5 px-3.5 h-8 rounded-full bg-black text-white text-xs font-medium hover:bg-neutral-800 transition-all cursor-pointer shrink-0 whitespace-nowrap shadow-sm"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{pkgUi.addLabel}</span>
+                          </button>
+                        </div>
+
+                        {indexedRows.length === 0 ? (
+                          <div className="p-4 rounded-[18px] border border-dashed border-black/10 text-center text-xs text-neutral-400 bg-white/40">
+                            {emptyMsg}
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {indexedRows.map(({ pkg, idx }) => {
+                              const rowHasAnyData =
+                                pkg.capacity.trim().length > 0 ||
+                                pkg.cost_price !== "" ||
+                                pkg.selling_price !== "";
+                              return (
+                                <div
+                                  key={pkg.id || idx}
+                                  className="p-4 rounded-[20px] bg-white/80 border border-black/5 hover:border-black/10 transition-all grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                                >
+                                  <div className="sm:col-span-3 min-w-0">
+                                    <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                                      Package Capacity / Size *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required={rowHasAnyData}
+                                      value={pkg.capacity}
+                                      onChange={(e) =>
+                                        updateTierRow(activeCategoryTab, idx, {
+                                          capacity: e.target.value,
+                                        })
+                                      }
+                                      placeholder={activeTierCfg.capacityPlaceholder}
+                                      className="w-full h-11 px-3.5 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                                    />
+                                  </div>
+
+                                  <div className="sm:col-span-4 min-w-0">
+                                    <div className="flex items-center justify-between mb-1.5 gap-1">
+                                      <label className="text-xs font-normal text-neutral-700">
+                                        Variant SKU
+                                      </label>
+                                      <span className="text-[10px] text-neutral-400 whitespace-nowrap">
+                                        {pkg.variantId
+                                          ? pkg.preserveUniversal
+                                            ? "Universal • Locked"
+                                            : "Locked"
+                                          : "Auto"}
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      readOnly={Boolean(pkg.variantId)}
+                                      title={
+                                        pkg.variantId
+                                          ? "Existing variant SKUs are permanent after creation"
+                                          : undefined
+                                      }
+                                      value={pkg.sku}
+                                      onChange={(e) => {
+                                        if (pkg.variantId) return;
+                                        updateTierRow(activeCategoryTab, idx, {
+                                          sku: e.target.value.toUpperCase(),
+                                          skuManual: true,
+                                        });
+                                      }}
+                                      placeholder={skuPlaceholder}
+                                      className={`w-full h-11 px-3.5 text-[11px] font-mono rounded-full border border-black/10 focus:outline-none focus:ring-2 focus:ring-[#D4F732] ${
+                                        pkg.variantId
+                                          ? "bg-neutral-100/80 text-neutral-500 cursor-not-allowed"
+                                          : "bg-white/85 text-neutral-800"
+                                      }`}
+                                    />
+                                  </div>
+
+                                  <div className="sm:col-span-2 min-w-0">
+                                    <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                                      Cost Price (₹) *
+                                    </label>
+                                    <div className="relative">
+                                      <span className="absolute left-3.5 top-3 text-xs text-neutral-400 select-none">
+                                        ₹
+                                      </span>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        required={rowHasAnyData}
+                                        value={pkg.cost_price}
+                                        onChange={(e) =>
+                                          updateTierRow(activeCategoryTab, idx, {
+                                            cost_price:
+                                              e.target.value === "" ? "" : Number(e.target.value),
+                                          })
+                                        }
+                                        placeholder={activeTierCfg.costPlaceholder}
+                                        className="w-full h-11 pl-7 pr-3 text-xs bg-white/85 rounded-full border border-black/10 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="sm:col-span-2 min-w-0">
+                                    <label className="block text-xs font-normal text-neutral-700 mb-1.5">
+                                      Selling Price (₹) *
+                                    </label>
+                                    <div className="relative">
+                                      <span className="absolute left-3.5 top-3 text-xs text-neutral-400 select-none">
+                                        ₹
+                                      </span>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        required={rowHasAnyData}
+                                        value={pkg.selling_price}
+                                        onChange={(e) =>
+                                          updateTierRow(activeCategoryTab, idx, {
+                                            selling_price:
+                                              e.target.value === "" ? "" : Number(e.target.value),
+                                          })
+                                        }
+                                        placeholder={activeTierCfg.sellPlaceholder}
+                                        className="w-full h-11 pl-7 pr-3 text-xs font-semibold bg-white/85 rounded-full border border-black/10 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="sm:col-span-1 flex items-center justify-end sm:pt-6">
+                                    <button
+                                      type="button"
+                                      onClick={() => removeTierRow(activeCategoryTab, idx)}
+                                      aria-label={`Remove ${activeTierCfg.label} ${pkgUi.badgeLabel.toLowerCase()} package row`}
+                                      className="w-10 h-10 rounded-full flex items-center justify-center text-neutral-400 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
+                                      title={`Remove ${pkgUi.badgeLabel.toLowerCase()} package`}
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </>

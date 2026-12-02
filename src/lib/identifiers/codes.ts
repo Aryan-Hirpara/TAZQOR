@@ -2,15 +2,57 @@
  * Standardized human-readable identifier & code formatters for TAZQOR:
  *
  * 1. Product Variant SKU (permanent once created):
- *    - TQR-[PROD]-[SIZE]
- *    - TQR-[PROD]-[SCENT]-[SIZE] when multiple variants share a size
+ *    - Standardized 4-part Section 2 SKU: TQR-[PROD]-[SIZE]-[CUST]-[PKG]
+ *      (e.g. TQR-WP-1L-RET-BTL, TQR-LL-1L-WS-PCH)
+ *    - Legacy universal fallback (without customer/packaging):
+ *      TQR-[PROD]-[SIZE] or TQR-[PROD]-[SCENT]-[SIZE]
  *
  * 2. Stock Batch Number (resets monthly per variant):
  *    - STK-[PROD]-[SIZE]-[YYMM]-[XX]
+ *    - STK-[PROD]-[SIZE]-[CUST]-[PKG]-[YYMM]-[XX]
  *
  * 3. Customer Order Number (resets monthly):
  *    - ORD-[YYMM]-[XXXX]
  */
+
+export type SkuCustomerTierCode = "WS" | "RET" | "RSL";
+export type SkuPackagingCode = "PCH" | "BTL";
+
+export function normalizeCustomerTierSkuCode(
+  raw: string | null | undefined
+): SkuCustomerTierCode | "" {
+  const s = (raw || "").trim().toLowerCase();
+  if (s === "ws" || s === "wholesaler" || s === "wholesale") return "WS";
+  if (s === "ret" || s === "retailer" || s === "retail") return "RET";
+  if (s === "rsl" || s === "reseller") return "RSL";
+  return "";
+}
+
+export function normalizePackagingSkuCode(
+  raw: string | null | undefined
+): SkuPackagingCode | "" {
+  const s = (raw || "").trim().toLowerCase();
+  if (s === "pch" || s === "pouch") return "PCH";
+  if (s === "btl" || s === "bottle") return "BTL";
+  return "";
+}
+
+/**
+ * Normalizes a capacity string into a readable uppercase SKU slug:
+ * `250ml` -> `250ML`, `1L` -> `1L`, `5 Liters Can` -> `5LCAN`, empty -> `STD`.
+ */
+export function deriveCapacitySlug(capacity: string): string {
+  const trimmed = (capacity || "").trim().toUpperCase();
+  if (!trimmed) return "STD";
+  return (
+    trimmed
+      .replace(/\s*LITERS?|\s*LITRES?/g, "L")
+      .replace(/\s*MILLILITERS?|\s*MILLILITRES?|\s*ML/g, "ML")
+      .replace(/\s*KILOGRAMS?|\s*KGS?|\s*KG/g, "KG")
+      .replace(/\s*GRAMS?|\s*GM/g, "G")
+      .replace(/[^A-Z0-9]/g, "") || "STD"
+  );
+}
 
 const PRODUCT_CODE_RULES: Array<{ pattern: RegExp; code: string }> = [
   { pattern: /\bdish\s*wash(?:ing)?\b/i, code: "DW" },
@@ -234,10 +276,10 @@ export function buildBaseProductSku(
 }
 
 /**
- * Builds a permanent Variant SKU:
- * - Default: `TQR-[PROD]-[SIZE]`
- * - When `includeScent` is true (e.g. shared-size variants) and a non-empty scent/variant name is available:
- *   `TQR-[PROD]-[SCENT]-[SIZE]`
+ * Builds a Variant SKU:
+ * - Structured 4-part SKU when customerCategory & packagingType are supplied:
+ *   `TQR-[PROD](-[SCENT])-[SIZE]-[CUST]-[PKG]` (e.g. `TQR-WP-1L-RET-BTL`, `TQR-LL-1L-WS-PCH`)
+ * - Legacy 2-part fallback (`TQR-[PROD]-[SIZE]` or `TQR-[PROD]-[SCENT]-[SIZE]`)
  */
 export function buildVariantSku(input: {
   productName: string;
@@ -245,35 +287,58 @@ export function buildVariantSku(input: {
   scent?: string;
   isCombo?: boolean;
   includeScent?: boolean;
+  customerCategory?: string | null;
+  packagingType?: string | null;
 }): string {
   const prodCode = deriveProductCode(input.productName, {
     isCombo: input.isCombo,
   });
-  const sizeCode = deriveSizeCode(input.packSize);
 
   if (input.isCombo) {
+    const sizeCode = deriveSizeCode(input.packSize);
     return `TQR-${prodCode}-CMB-${sizeCode}`;
   }
+
+  const tierCode = normalizeCustomerTierSkuCode(input.customerCategory);
+  const pkgCode = normalizePackagingSkuCode(input.packagingType);
+  const sizeCode = tierCode || pkgCode ? deriveCapacitySlug(input.packSize) : deriveSizeCode(input.packSize);
 
   const { descriptor } = splitProductNameAndDescriptor(input.productName);
   const rawScent = (input.scent || descriptor || "").trim();
   const scentCode = input.includeScent ? deriveScentCode(rawScent) : "";
 
-  if (scentCode && scentCode !== sizeCode && scentCode !== prodCode) {
-    return `TQR-${prodCode}-${scentCode}-${sizeCode}`;
+  const baseSegments =
+    scentCode && scentCode !== sizeCode && scentCode !== prodCode
+      ? ["TQR", prodCode, scentCode, sizeCode]
+      : ["TQR", prodCode, sizeCode];
+
+  if (tierCode && pkgCode) {
+    return [...baseSegments, tierCode, pkgCode].join("-");
+  }
+  if (tierCode) {
+    return [...baseSegments, tierCode].join("-");
+  }
+  if (pkgCode) {
+    return [...baseSegments, pkgCode].join("-");
   }
 
-  return `TQR-${prodCode}-${sizeCode}`;
+  return baseSegments.join("-");
 }
 
 /**
  * Assigns collision-free SKUs for a set of variants on the same product,
- * automatically promoting shared-size variants to `TQR-[PROD]-[SCENT]-[SIZE]`.
+ * automatically promoting shared-size variants to include `[SCENT]`.
  */
 export function buildVariantSkusForProduct(input: {
   productName: string;
   isCombo?: boolean;
-  variants: Array<{ pack_size: string; name?: string; scent?: string }>;
+  variants: Array<{
+    pack_size: string;
+    name?: string;
+    scent?: string;
+    customerCategory?: string | null;
+    packagingType?: string | null;
+  }>;
   existingCatalogSkus?: Set<string>;
 }): string[] {
   const { descriptor } = splitProductNameAndDescriptor(input.productName);
@@ -281,11 +346,14 @@ export function buildVariantSkusForProduct(input: {
     Array.from(input.existingCatalogSkus || []).map((s) => s.trim().toUpperCase())
   );
 
-  // Detect sizes that appear more than once within this product
-  const sizeCounts = new Map<string, number>();
+  // Detect identical (size + tier + packaging) combinations that collide within this product
+  const comboKeyCounts = new Map<string, number>();
   for (const v of input.variants) {
-    const sizeCode = deriveSizeCode(v.pack_size);
-    sizeCounts.set(sizeCode, (sizeCounts.get(sizeCode) || 0) + 1);
+    const tierCode = normalizeCustomerTierSkuCode(v.customerCategory);
+    const pkgCode = normalizePackagingSkuCode(v.packagingType);
+    const sizeCode = tierCode || pkgCode ? deriveCapacitySlug(v.pack_size) : deriveSizeCode(v.pack_size);
+    const comboKey = `${sizeCode}|${tierCode}|${pkgCode}`;
+    comboKeyCounts.set(comboKey, (comboKeyCounts.get(comboKey) || 0) + 1);
   }
 
   const used = new Set<string>(existing);
@@ -293,8 +361,11 @@ export function buildVariantSkusForProduct(input: {
 
   for (let i = 0; i < input.variants.length; i++) {
     const v = input.variants[i];
-    const sizeCode = deriveSizeCode(v.pack_size);
-    const sharedSizeInProduct = (sizeCounts.get(sizeCode) || 0) > 1;
+    const tierCode = normalizeCustomerTierSkuCode(v.customerCategory);
+    const pkgCode = normalizePackagingSkuCode(v.packagingType);
+    const sizeCode = tierCode || pkgCode ? deriveCapacitySlug(v.pack_size) : deriveSizeCode(v.pack_size);
+    const comboKey = `${sizeCode}|${tierCode}|${pkgCode}`;
+    const sharedKeyInProduct = (comboKeyCounts.get(comboKey) || 0) > 1;
     const inferredScent =
       v.scent?.trim() ||
       (v.name && v.name.trim().toLowerCase() !== v.pack_size.trim().toLowerCase()
@@ -308,16 +379,20 @@ export function buildVariantSkusForProduct(input: {
       scent: inferredScent,
       isCombo: input.isCombo,
       includeScent: false,
+      customerCategory: v.customerCategory,
+      packagingType: v.packagingType,
     });
 
     let candidate = baseSku;
-    if ((sharedSizeInProduct || used.has(candidate.toUpperCase())) && inferredScent) {
+    if ((sharedKeyInProduct || used.has(candidate.toUpperCase())) && inferredScent) {
       candidate = buildVariantSku({
         productName: input.productName,
         packSize: v.pack_size,
         scent: inferredScent,
         isCombo: input.isCombo,
         includeScent: true,
+        customerCategory: v.customerCategory,
+        packagingType: v.packagingType,
       });
     }
 

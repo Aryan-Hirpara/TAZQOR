@@ -1,4 +1,4 @@
-import { buildBaseProductSku } from "@/lib/identifiers/codes";
+import { buildBaseProductSku, deriveCapacitySlug } from "@/lib/identifiers/codes";
 import { ComboRecipeItem, parseComboRecipe } from "@/lib/products/combo-pack";
 import {
   encodeTierPricing,
@@ -29,6 +29,7 @@ export interface CategoryPackageRow {
   variantId?: string;
   preserveUniversal?: boolean;
   originalName?: string;
+  packagingType: PrePackedPackagingType;
   capacity: string;
   sku: string;
   skuManual?: boolean;
@@ -103,24 +104,19 @@ export interface ProductVariantSaveInput {
 }
 
 export function cleanCapacitySlug(capacity: string): string {
-  const trimmed = capacity.trim().toUpperCase();
-  if (!trimmed) return "STD";
-  return trimmed
-    .replace(/\s*LITERS?|\s*LITRES?/g, "L")
-    .replace(/\s*MILLILITERS?|\s*MILLILITRES?|\s*ML/g, "ML")
-    .replace(/\s*KILOGRAMS?|\s*KGS?|\s*KG/g, "KG")
-    .replace(/\s*GRAMS?|\s*GM/g, "G")
-    .replace(/[^A-Z0-9]/g, "");
+  return deriveCapacitySlug(capacity);
 }
 
 export function generateVariantSku(
   baseSku: string,
   tier: "WS" | "RET" | "RSL",
-  capacity: string
+  capacity: string,
+  packagingType: PrePackedPackagingType = "pouch"
 ): string {
   const cleanBase = baseSku.trim().toUpperCase() || "TQR-PROD";
   const slug = cleanCapacitySlug(capacity);
-  return `${cleanBase}-${tier}-${slug}`;
+  const pkgCode = packagingType === "bottle" ? "BTL" : "PCH";
+  return `${cleanBase}-${slug}-${tier}-${pkgCode}`;
 }
 
 export function isCapacityMatch(a: string, b: string): boolean {
@@ -225,13 +221,12 @@ export function hydrateProductFormState(
     const sell = Number(v.selling_price) || 0;
     const stock = Number(v.current_stock) || 0;
     const isInternalStk = isInternalStockVariant(v);
+    const resolvedPkg = resolveVariantPackagingType(v, tierPricing?.pre_packed_meta);
+    const hintLower = `${source.name || ""} ${source.category_name || ""}`.toLowerCase();
+    const defaultPackagingType: PrePackedPackagingType =
+      resolvedPkg ?? (hintLower.includes("laundry") ? "pouch" : "bottle");
 
     if (stock > 0 || isInternalStk) {
-      const resolvedPkg = resolveVariantPackagingType(v, tierPricing?.pre_packed_meta);
-      const hintLower = `${source.name || ""} ${source.category_name || ""}`.toLowerCase();
-      const defaultPackagingType: PrePackedPackagingType =
-        resolvedPkg ?? (hintLower.includes("laundry") ? "pouch" : "bottle");
-
       prePackedPackages.push({
         id: `pp-existing-${v.id}`,
         variantId: v.id,
@@ -250,6 +245,7 @@ export function hydrateProductFormState(
       wholesalerPackages.push({
         id: `ws-existing-${v.id}`,
         variantId: v.id,
+        packagingType: defaultPackagingType,
         capacity,
         sku: v.sku || "",
         skuManual: true,
@@ -261,6 +257,7 @@ export function hydrateProductFormState(
       resellerPackages.push({
         id: `rsl-existing-${v.id}`,
         variantId: v.id,
+        packagingType: defaultPackagingType,
         capacity,
         sku: v.sku || "",
         skuManual: true,
@@ -272,6 +269,7 @@ export function hydrateProductFormState(
       retailerPackages.push({
         id: `ret-existing-${v.id}`,
         variantId: v.id,
+        packagingType: defaultPackagingType,
         capacity,
         sku: v.sku || "",
         skuManual: true,
@@ -287,6 +285,7 @@ export function hydrateProductFormState(
         variantId: v.id,
         preserveUniversal: true,
         originalName: v.name,
+        packagingType: defaultPackagingType,
         capacity,
         sku: v.sku || "",
         skuManual: true,
@@ -404,8 +403,11 @@ export function buildStandardProductPayload(input: {
       return Math.abs(Number(pp.cost_price) - rowCost) < 0.01;
     };
 
+    const rowPkgType: PrePackedPackagingType = pkg.packagingType || "bottle";
+    const matchesPackaging = (pp: PrePackedStockRow) => pp.packagingType === rowPkgType;
+
     // 2) For brand-new packages (!pkg.variantId) or matching Wholesale WP packages,
-    //    link newly added Section 1 rows of the same capacity (matching cost first).
+    //    link newly added Section 1 rows of the same capacity AND packaging (matching cost first).
     const canAdoptNewPrePacked = !pkg.variantId || tier === "wholesaler";
     if (canAdoptNewPrePacked) {
       const exactCostIdx = activePrePacked.findIndex(
@@ -413,6 +415,7 @@ export function buildStandardProductPayload(input: {
           !usedPrePackedIndices.has(i) &&
           !pp.variantId &&
           isCapacityMatch(pp.capacity, pkg.capacity) &&
+          matchesPackaging(pp) &&
           matchesCost(pp)
       );
       if (exactCostIdx !== -1) {
@@ -428,7 +431,8 @@ export function buildStandardProductPayload(input: {
           (pp, i) =>
             !usedPrePackedIndices.has(i) &&
             !pp.variantId &&
-            isCapacityMatch(pp.capacity, pkg.capacity)
+            isCapacityMatch(pp.capacity, pkg.capacity) &&
+            matchesPackaging(pp)
         );
         if (capIdx !== -1) {
           usedPrePackedIndices.add(capIdx);
@@ -443,7 +447,10 @@ export function buildStandardProductPayload(input: {
     // 3) Secondary fallback for brand-new Section 2 packages against an existing unlinked row
     if (!pkg.variantId) {
       const anyCapIdx = activePrePacked.findIndex(
-        (pp, i) => !usedPrePackedIndices.has(i) && isCapacityMatch(pp.capacity, pkg.capacity)
+        (pp, i) =>
+          !usedPrePackedIndices.has(i) &&
+          isCapacityMatch(pp.capacity, pkg.capacity) &&
+          matchesPackaging(pp)
       );
       if (anyCapIdx !== -1) {
         usedPrePackedIndices.add(anyCapIdx);
@@ -461,17 +468,19 @@ export function buildStandardProductPayload(input: {
   for (const pkg of activeWholesale) {
     const cost = Number(pkg.cost_price) || 0;
     const sell = Number(pkg.selling_price) || 0;
-    const sku = (pkg.sku.trim() || generateVariantSku(cleanBaseSku, "WS", pkg.capacity)).toUpperCase();
+    const pkgType: PrePackedPackagingType = pkg.packagingType || "pouch";
+    const pkgWord = pkgType === "bottle" ? "Bottle" : "Pouch";
+    const sku = (
+      pkg.sku.trim() || generateVariantSku(cleanBaseSku, "WS", pkg.capacity, pkgType)
+    ).toUpperCase();
     usedSkus.add(sku);
-    const { openingStock, claimedPackagingType } = claimStockForRow(pkg, "wholesaler");
-    if (claimedPackagingType) {
-      prePackedMeta[sku] = claimedPackagingType;
-    }
+    const { openingStock } = claimStockForRow(pkg, "wholesaler");
+    prePackedMeta[sku] = pkgType;
 
     variants.push({
       ...(pkg.variantId ? { id: pkg.variantId } : {}),
       pack_size: pkg.capacity.trim(),
-      name: `${pkg.capacity.trim()} (Wholesale WP)`,
+      name: `${pkg.capacity.trim()} (Wholesale WP • ${pkgWord})`,
       sku,
       cost_price: cost,
       selling_price: sell,
@@ -490,23 +499,27 @@ export function buildStandardProductPayload(input: {
   for (const pkg of activeRetail) {
     const cost = Number(pkg.cost_price) || 0;
     const sell = Number(pkg.selling_price) || 0;
-    const sku = (pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RET", pkg.capacity)).toUpperCase();
+    const pkgType: PrePackedPackagingType = pkg.packagingType || "bottle";
+    const pkgWord = pkgType === "bottle" ? "Bottle" : "Pouch";
+    const sku = (
+      pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RET", pkg.capacity, pkgType)
+    ).toUpperCase();
     usedSkus.add(sku);
-    const { openingStock, claimedPackagingType } = claimStockForRow(pkg, "retailer");
-    if (claimedPackagingType) {
-      prePackedMeta[sku] = claimedPackagingType;
-    }
+    const { openingStock } = claimStockForRow(pkg, "retailer");
+    prePackedMeta[sku] = pkgType;
 
     const keepsUniversal =
       Boolean(pkg.preserveUniversal) &&
-      !sku.includes("-RET-") &&
-      !sku.includes("-WS-") &&
-      !sku.includes("-RSL-");
+      !/(?:^|-)RET(?:$|-)/.test(sku) &&
+      !/(?:^|-)WS(?:$|-)/.test(sku) &&
+      !/(?:^|-)RSL(?:$|-)/.test(sku);
 
     variants.push({
       ...(pkg.variantId ? { id: pkg.variantId } : {}),
       pack_size: pkg.capacity.trim(),
-      name: keepsUniversal ? pkg.capacity.trim() : `${pkg.capacity.trim()} (Retail WOP)`,
+      name: keepsUniversal
+        ? pkg.capacity.trim()
+        : `${pkg.capacity.trim()} (Retail WOP • ${pkgWord})`,
       sku,
       cost_price: cost,
       selling_price: sell,
@@ -528,17 +541,19 @@ export function buildStandardProductPayload(input: {
   for (const pkg of activeReseller) {
     const cost = Number(pkg.cost_price) || 0;
     const sell = Number(pkg.selling_price) || 0;
-    const sku = (pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RSL", pkg.capacity)).toUpperCase();
+    const pkgType: PrePackedPackagingType = pkg.packagingType || "pouch";
+    const pkgWord = pkgType === "bottle" ? "Bottle" : "Pouch";
+    const sku = (
+      pkg.sku.trim() || generateVariantSku(cleanBaseSku, "RSL", pkg.capacity, pkgType)
+    ).toUpperCase();
     usedSkus.add(sku);
-    const { openingStock, claimedPackagingType } = claimStockForRow(pkg, "reseller");
-    if (claimedPackagingType) {
-      prePackedMeta[sku] = claimedPackagingType;
-    }
+    const { openingStock } = claimStockForRow(pkg, "reseller");
+    prePackedMeta[sku] = pkgType;
 
     variants.push({
       ...(pkg.variantId ? { id: pkg.variantId } : {}),
       pack_size: pkg.capacity.trim(),
-      name: `${pkg.capacity.trim()} (Reseller WOP)`,
+      name: `${pkg.capacity.trim()} (Reseller WOP • ${pkgWord})`,
       sku,
       cost_price: cost,
       selling_price: sell,

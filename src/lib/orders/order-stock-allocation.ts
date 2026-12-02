@@ -1,8 +1,10 @@
 import {
+  arePackagingTypesCompatible,
   isBulkLiquidVariant,
   normalizePackSizeKey,
   parsePackLiters,
 } from "@/lib/products/variant-category";
+import type { PrePackedPackagingType } from "@/lib/products/tier-pricing";
 
 export interface AllocationVariantMeta {
   id: string;
@@ -12,6 +14,7 @@ export interface AllocationVariantMeta {
   pack_size: string;
   product_name: string;
   is_combo?: boolean;
+  packaging_type?: PrePackedPackagingType | null;
 }
 
 export interface AllocationBatchPoolItem {
@@ -99,18 +102,19 @@ export function allocateOrderDeliveryStock(input: {
       const siblings = input.variantsByProductId.get(meta.product_id) || [];
       const targetPackKey = normalizePackSizeKey(meta.pack_size || meta.name);
 
-      // Prefer -STK- pre-packed stock first, then other same-pack-size sibling variants
+      // Prefer -STK- pre-packed stock first, then other same-pack-size compatible sibling variants
       const sameSizeSiblings = siblings
         .filter(
           (s) =>
             s.id !== meta.id &&
             !isBulkLiquidVariant(s) &&
             Boolean(targetPackKey) &&
-            normalizePackSizeKey(s.pack_size || s.name) === targetPackKey
+            normalizePackSizeKey(s.pack_size || s.name) === targetPackKey &&
+            arePackagingTypesCompatible(meta, s)
         )
         .sort((a, b) => {
-          const aPre = (a.sku || "").toUpperCase().includes("-STK-") ? 0 : 1;
-          const bPre = (b.sku || "").toUpperCase().includes("-STK-") ? 0 : 1;
+          const aPre = /(?:^|-)STK(?:$|-)/.test((a.sku || "").toUpperCase()) ? 0 : 1;
+          const bPre = /(?:^|-)STK(?:$|-)/.test((b.sku || "").toUpperCase()) ? 0 : 1;
           return aPre - bPre;
         });
 

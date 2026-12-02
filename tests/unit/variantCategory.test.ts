@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   type CategoryVariantLike,
+  arePackagingTypesCompatible,
   computeEffectiveVariantStock,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
+  formatVariantPackDisplay,
   getCategoryVariantSellingPrice,
   getVariantCategory,
   isInternalStockVariant,
@@ -190,5 +192,63 @@ describe("variant category filtering and pricing", () => {
     expect(
       resolveVariantPackagingType(LAUNDRY_VARIANTS[6], { "TQR-DW-250M": "bottle" })
     ).toBe("bottle");
+  });
+
+  it("handles 4-part TQR-[PROD]-[SIZE]-[CUST]-[PKG] SKUs and isolates Pouch vs Bottle stock", () => {
+    const retPouch: CategoryVariantLike = {
+      id: "dw-ret-pch",
+      product_id: "prod-dw",
+      name: "250ml (Retail WOP • Pouch)",
+      pack_size: "250ml",
+      sku: "TQR-DW-250ML-RET-PCH",
+      cost_price: 22,
+      selling_price: 38,
+      current_stock: 0,
+    };
+    const wsPouch: CategoryVariantLike = {
+      id: "dw-ws-pch",
+      product_id: "prod-dw",
+      name: "250ml (Wholesale WP • Pouch)",
+      pack_size: "250ml",
+      sku: "TQR-DW-250ML-WS-PCH",
+      cost_price: 22,
+      selling_price: 34,
+      current_stock: 10,
+    };
+    const retBottle: CategoryVariantLike = {
+      id: "dw-ret-btl",
+      product_id: "prod-dw",
+      name: "250ml (Retail WOP • Bottle)",
+      pack_size: "250ml",
+      sku: "TQR-DW-250ML-RET-BTL",
+      cost_price: 26.78,
+      selling_price: 45,
+      current_stock: 4,
+    };
+
+    expect(getVariantCategory(retPouch)).toBe("retailer");
+    expect(getVariantCategory(wsPouch)).toBe("wholesaler");
+    expect(resolveVariantPackagingType(retPouch)).toBe("pouch");
+    expect(resolveVariantPackagingType(retBottle)).toBe("bottle");
+    expect(arePackagingTypesCompatible(retPouch, wsPouch)).toBe(true);
+    expect(arePackagingTypesCompatible(retPouch, retBottle)).toBe(false);
+    expect(formatVariantPackDisplay(retPouch)).toBe("250ml • Pouch");
+    expect(formatVariantPackDisplay(retBottle)).toBe("250ml • Bottle");
+
+    // Retailer 250ml Pouch shares Wholesaler 250ml Pouch (10), NOT Bottle (4)
+    const pouchStock = computeEffectiveVariantStock(retPouch, [retPouch, wsPouch, retBottle]);
+    expect(pouchStock.availableUnits).toBe(10);
+
+    // Bottle does NOT borrow Pouch stock
+    const bottleStock = computeEffectiveVariantStock(retBottle, [retPouch, wsPouch, retBottle]);
+    expect(bottleStock.availableUnits).toBe(4);
+
+    // Switching category prefers matching packaging (Pouch -> Pouch)
+    const switchedToWs = findMatchingVariantForCategory(
+      retPouch,
+      [retBottle, wsPouch, { ...wsPouch, id: "dw-ws-btl", sku: "TQR-DW-250ML-WS-BTL", name: "250ml (Wholesale WP • Bottle)" }],
+      "wholesaler"
+    );
+    expect(switchedToWs?.id).toBe("dw-ws-pch");
   });
 });
