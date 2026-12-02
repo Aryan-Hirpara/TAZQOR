@@ -44,7 +44,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM product_variants WHERE id = v_dup.old_id)
        AND EXISTS (SELECT 1 FROM product_variants WHERE id = v_dup.keep_id) THEN
       UPDATE batches SET product_variant_id = v_dup.keep_id WHERE product_variant_id = v_dup.old_id;
-      UPDATE inventory_movements SET product_variant_id = v_dup.keep_id WHERE product_variant_id = v_dup.old_id;
+      UPDATE stock_movements SET product_variant_id = v_dup.keep_id WHERE product_variant_id = v_dup.old_id;
       UPDATE order_items SET product_variant_id = v_dup.keep_id WHERE product_variant_id = v_dup.old_id;
       UPDATE invoice_items SET product_variant_id = v_dup.keep_id WHERE product_variant_id = v_dup.old_id;
       UPDATE combo_pack_items SET component_variant_id = v_dup.keep_id WHERE component_variant_id = v_dup.old_id;
@@ -82,7 +82,15 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- 3. Update Laundry Liquid tier-pricing:v1 JSON cleanly with unified physical SKU keys
+  -- 3. Remove customer tier code from existing Laundry Liquid 1L batch number
+  IF NOT EXISTS (SELECT 1 FROM batches WHERE batch_number = 'STK-LL-1L-PCH-2611-01') THEN
+    UPDATE batches
+    SET batch_number = 'STK-LL-1L-PCH-2611-01',
+        updated_at = NOW()
+    WHERE batch_number = 'STK-LL-WS-1L-2611-01';
+  END IF;
+
+  -- 4. Update Laundry Liquid tier-pricing:v1 JSON cleanly with unified physical SKU keys
   UPDATE products
   SET image_url = prefix || jsonb_build_object(
     'tiers', jsonb_build_object(
@@ -164,7 +172,7 @@ BEGIN
   updated_at = NOW()
   WHERE id = '12f659ae-ec61-41ba-9ecc-68afba15a9e7'::uuid;
 
-  -- 4. Update single-variant Bottle products tier-pricing:v1 JSON cleanly
+  -- 5. Update single-variant Bottle products tier-pricing:v1 JSON cleanly
   UPDATE products
   SET image_url = prefix || jsonb_build_object(
     'tiers', jsonb_build_object(
