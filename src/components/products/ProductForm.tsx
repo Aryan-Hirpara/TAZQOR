@@ -100,7 +100,7 @@ const TIER_UI_CONFIG: Record<
     code: "WS",
     label: "Wholesaler",
     badge: "With Pkg",
-    pouchEmptyText: 'No non-packaging items priced for Wholesaler yet.',
+    pouchEmptyText: 'No pouch packages priced for Wholesaler yet.',
     bottleEmptyText: 'No bottle packages priced for Wholesaler yet.',
     reminder: "Wholesaler prices (With Packaging). Shares physical stock & SKU TQR-[PROD]-[SIZE]-[PCH|BTL].",
     capacityPlaceholder: "e.g. 1L or 5L",
@@ -1472,10 +1472,13 @@ export function ProductForm({ productId }: { productId?: string }) {
                   </span>
                 </div>
 
-                {/* Active Tier Packages Categorized by Non-Packaging & Bottle */}
+                {/* Active Tier Packages Categorized by Pouch (Wholesaler) / Non-Packaging (Retailer & Reseller) & Bottle */}
                 <div className="space-y-4">
                   {(["pouch", "bottle"] as const).map((pkgType) => {
-                    const pkgUi = SECTION2_PKG_UI_CONFIG[pkgType];
+                    const pkgUi =
+                      activeCategoryTab === "wholesaler" && pkgType === "pouch"
+                        ? PRE_PACKED_UI_CONFIG.pouch
+                        : SECTION2_PKG_UI_CONFIG[pkgType];
                     const indexedRows = activeTierRows
                       .map((pkg, idx) => ({ pkg, idx }))
                       .filter(({ pkg }) => pkg.packagingType === pkgType);
