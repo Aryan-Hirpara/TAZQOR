@@ -38,26 +38,26 @@ const ACTION_OPTIONS: Array<{
   {
     type: "deposit_to_bank",
     label: "Deposit Cash to Bank",
-    shortLabel: "Deposit to Bank",
-    helper: "Partner deposits collected customer cash into Business Bank",
+    shortLabel: "Deposit Cash",
+    helper: "Move customer cash collected by a partner into Business Bank",
   },
   {
     type: "fetch_from_bank",
-    label: "Fetch Fund for Expenses",
-    shortLabel: "Fetch from Bank",
-    helper: "Withdraw funds from Business Bank to Aryan or Yug for expenses",
+    label: "Withdraw Cash for Expenses",
+    shortLabel: "Withdraw for Expense",
+    helper: "Take funds from Business Bank to pay upcoming expenses",
   },
   {
     type: "partner_transfer",
-    label: "Partner-to-Partner Transfer",
+    label: "Partner Expense Settlement",
     shortLabel: "Partner Transfer",
-    helper: "Settle expenses or transfer money between Aryan & Yug",
+    helper: "Record a direct payment between Aryan & Yug to settle 50/50 expenses",
   },
   {
     type: "capital_to_bank",
     label: "Add Capital to Bank",
     shortLabel: "Add Capital",
-    helper: "Deposit owner capital / opening fund into Business Bank",
+    helper: "Add opening balance or personal capital into Business Bank",
   },
 ];
 
@@ -196,7 +196,7 @@ function FundTransferModalBody({
           </div>
           <div>
             <h3 id={titleId} className="text-sm sm:text-base font-medium text-neutral-900">
-              Bank &amp; Fund Transaction
+              Record Bank / Fund Transaction
             </h3>
             <p className="text-[11px] font-light text-neutral-500">
               {activeAction.helper}
@@ -269,9 +269,9 @@ function FundTransferModalBody({
             </div>
             <div className="space-y-1.5">
               <span className="block text-xs font-medium text-neutral-700">To Account</span>
-              <div className="h-10 px-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-900 text-xs font-medium flex items-center justify-between">
+              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between">
                 <span>Business Bank</span>
-                <span className="text-[11px] font-light text-emerald-700">
+                <span className="text-[11px] font-light text-neutral-500">
                   Bal: {formatINR(balances.bank.balance)}
                 </span>
               </div>
@@ -283,16 +283,16 @@ function FundTransferModalBody({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <span className="block text-xs font-medium text-neutral-700">From Account</span>
-              <div className="h-10 px-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-900 text-xs font-medium flex items-center justify-between">
+              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between">
                 <span>Business Bank</span>
-                <span className="text-[11px] font-light text-emerald-700">
+                <span className="text-[11px] font-light text-neutral-500">
                   Bal: {formatINR(balances.bank.balance)}
                 </span>
               </div>
             </div>
             <div className="space-y-1.5">
               <label htmlFor="fund-fetch-to" className="block text-xs font-medium text-neutral-700">
-                Fetched By (For Expenses)
+                Taken By (For Expenses)
               </label>
               <StyledSelect
                 id="fund-fetch-to"
@@ -351,9 +351,9 @@ function FundTransferModalBody({
             </div>
             <div className="space-y-1.5">
               <span className="block text-xs font-medium text-neutral-700">To Account</span>
-              <div className="h-10 px-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-900 text-xs font-medium flex items-center justify-between">
+              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between">
                 <span>Business Bank</span>
-                <span className="text-[11px] font-light text-emerald-700">
+                <span className="text-[11px] font-light text-neutral-500">
                   Bal: {formatINR(balances.bank.balance)}
                 </span>
               </div>
@@ -365,15 +365,15 @@ function FundTransferModalBody({
         {transferType === "deposit_to_bank" && partnerUndeposited > 0 && (
           <div className="rounded-xl bg-neutral-50 border border-neutral-200/80 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
             <span className="text-neutral-600">
-              {partner}&apos;s undeposited cash:{" "}
+              Pending cash with {partner}:{" "}
               <strong className="text-neutral-900">{formatINR(partnerUndeposited)}</strong>
             </span>
             <button
               type="button"
               onClick={() => setAmount(partnerUndeposited.toFixed(2))}
-              className="px-2.5 py-1 rounded-full bg-neutral-900 text-[#E0FE52] font-medium hover:bg-neutral-800 cursor-pointer shrink-0"
+              className="px-2.5 py-1 rounded-full bg-black text-white font-medium hover:bg-neutral-800 cursor-pointer shrink-0"
             >
-              Deposit All ({formatINR(partnerUndeposited)})
+              Fill {formatINR(partnerUndeposited)}
             </button>
           </div>
         )}
@@ -381,7 +381,7 @@ function FundTransferModalBody({
         {transferType === "partner_transfer" && !equalizer.isSettled && equalizer.fromPartner && (
           <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
             <span className="text-amber-900">
-              50/50 Expense Equalizer: <strong>{equalizer.fromPartner}</strong> owes{" "}
+              50/50 expense balance: <strong>{equalizer.fromPartner}</strong> owes{" "}
               <strong>{equalizer.toPartner}</strong>{" "}
               <strong>{formatINR(equalizer.transferAmount)}</strong>
             </span>
@@ -392,9 +392,9 @@ function FundTransferModalBody({
                 setAmount(equalizer.transferAmount.toFixed(2));
                 if (!notes.trim()) setNotes("50/50 expense settlement");
               }}
-              className="px-2.5 py-1 rounded-full bg-neutral-900 text-[#E0FE52] font-medium hover:bg-neutral-800 cursor-pointer shrink-0"
+              className="px-2.5 py-1 rounded-full bg-black text-white font-medium hover:bg-neutral-800 cursor-pointer shrink-0"
             >
-              Use {formatINR(equalizer.transferAmount)}
+              Fill {formatINR(equalizer.transferAmount)}
             </button>
           </div>
         )}
@@ -528,15 +528,21 @@ export function FundTransferModal({
   return (
     <dialog
       ref={dialogRef}
+      {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         if (!submitting) onClose();
       }}
       onClick={(e) => {
-        if (e.target === dialogRef.current && !submitting) {
-          onClose();
-        }
+        if (e.target !== dialogRef.current || submitting) return;
+        const rect = dialogRef.current.getBoundingClientRect();
+        const inside =
+          rect.top <= e.clientY &&
+          e.clientY <= rect.top + rect.height &&
+          rect.left <= e.clientX &&
+          e.clientX <= rect.left + rect.width;
+        if (!inside) onClose();
       }}
       className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-[28px] bg-white/95 backdrop-blur-2xl border border-white shadow-[0_24px_60px_rgba(0,0,0,0.18)] p-0 backdrop:bg-black/45 backdrop:backdrop-blur-sm overflow-visible"
     >
