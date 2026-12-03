@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Edit2, FileText, Image as ImageIcon, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
@@ -15,6 +15,11 @@ import {
   type ExpensePayer,
   type ExpenseRecord,
 } from "@/lib/expenses/expense-record";
+import {
+  computeExpenseDistributionSummary,
+  filterExpensesByCriteria,
+  getExpenseMonthOptions,
+} from "@/lib/expenses/expense-summary";
 
 const PAYER_BADGE_CLASSES: Record<ExpensePayer, string> = {
   Aryan: "bg-neutral-900 text-[#E0FE52] border-neutral-900",
@@ -22,10 +27,17 @@ const PAYER_BADGE_CLASSES: Record<ExpensePayer, string> = {
   Other: "bg-white/80 text-neutral-800 border-black/10",
 };
 
+const PAYER_BAR_CLASSES: Record<ExpensePayer, string> = {
+  Aryan: "bg-neutral-900",
+  Yug: "bg-sky-500",
+  Other: "bg-amber-400",
+};
+
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [selectedMonth, setSelectedMonth] = useState<string>("all");
   const [selectedPayer, setSelectedPayer] = useState<string>("all");
 
   const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
@@ -38,24 +50,25 @@ export default function ExpensesPage() {
   const pressedOutsideEditRef = useRef(false);
   const editTitleId = useId();
 
-  const loadExpenses = useCallback(async () => {
-    try {
-      setLoading(true);
-      const res = await fetch("/api/expenses", { cache: "no-store" });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(json.expenses)) {
-        setExpenses(json.expenses as ExpenseRecord[]);
-      }
-    } catch (err) {
-      console.warn("Expenses fetch error:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    loadExpenses();
-  }, [loadExpenses]);
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/expenses", { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (active && res.ok && Array.isArray(json.expenses)) {
+          setExpenses(json.expenses as ExpenseRecord[]);
+        }
+      } catch (err) {
+        console.warn("Expenses fetch error:", err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const dialog = editDialogRef.current;
@@ -102,75 +115,134 @@ export default function ExpensesPage() {
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
 
-  const filteredExpenses = expenses.filter((e) => {
-    const q = search.trim().toLowerCase();
-    const matchSearch =
-      !q ||
-      e.expense_name.toLowerCase().includes(q) ||
-      e.vendor.toLowerCase().includes(q) ||
-      e.description.toLowerCase().includes(q) ||
-      e.paid_by.toLowerCase().includes(q) ||
-      e.payment_method.toLowerCase().includes(q);
-    const matchPayer = selectedPayer === "all" || e.paid_by === selectedPayer;
-    return matchSearch && matchPayer;
+  const monthOptions = getExpenseMonthOptions(expenses);
+  const effectiveSelectedMonth =
+    selectedMonth === "all" || monthOptions.some((m) => m.value === selectedMonth)
+      ? selectedMonth
+      : "all";
+
+  const summary = computeExpenseDistributionSummary(expenses, effectiveSelectedMonth);
+
+  const filteredExpenses = filterExpensesByCriteria(expenses, {
+    selectedMonth: effectiveSelectedMonth,
+    selectedPayer,
+    search,
   });
-
-  const now = new Date();
-  const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const monthlyExpenses = expenses.filter((e) => e.date?.startsWith(monthPrefix));
-  const totalMonthlyExpense = monthlyExpenses.reduce((acc, e) => acc + e.amount, 0);
-
-  const payerTotals = monthlyExpenses.reduce<Record<ExpensePayer, number>>(
-    (acc, exp) => {
-      acc[exp.paid_by] = (acc[exp.paid_by] || 0) + exp.amount;
-      return acc;
-    },
-    { Aryan: 0, Yug: 0, Other: 0 }
-  );
-
-  const topPayerEntry = (Object.entries(payerTotals) as [ExpensePayer, number][])
-    .filter(([, amt]) => amt > 0)
-    .sort((a, b) => b[1] - a[1])[0];
 
   return (
     <div className="min-h-screen pb-12">
       <TopHeader title="Business Expenses" />
 
       <div className="space-y-6 pt-2">
-        {/* KPI Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-          <div className="bg-white/55 backdrop-blur-xl border border-white/65 rounded-[24px] p-4 sm:p-5 shadow-none min-w-0">
-            <span className="text-[11px] sm:text-xs font-light text-neutral-500 block">
-              Total expenses (this month)
-            </span>
-            <div className="text-2xl sm:text-3xl font-semibold text-neutral-900 mt-1 tracking-tight">
-              {formatINR(totalMonthlyExpense)}
-            </div>
-            <p className="text-[10px] sm:text-[11px] font-light text-neutral-500 mt-0.5 truncate">
-              Deducted from gross margin for net profit
+        {/* Month Filter & Overview Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm font-medium text-neutral-800">
+              Expenses Overview &amp; Distribution
+            </h2>
+            <p className="text-[11px] font-light text-neutral-500">
+              All-time total business spend and payer breakdown, or switch by month
             </p>
           </div>
 
-          <div className="bg-white/55 backdrop-blur-xl border border-white/65 rounded-[24px] p-4 sm:p-5 shadow-none min-w-0">
-            <span className="text-[11px] sm:text-xs font-light text-neutral-500 block">
-              Paid by (this month)
-            </span>
-            <div className="text-2xl sm:text-3xl font-semibold text-neutral-900 mt-1 tracking-tight truncate">
-              {topPayerEntry ? topPayerEntry[0] : "No expenses yet"}
+          <div className="w-full sm:w-64 shrink-0">
+            <StyledSelect
+              id="expenses-month-filter"
+              aria-label="Filter expenses by month"
+              value={effectiveSelectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="h-10 py-0 pl-4 text-xs bg-white/75 backdrop-blur-md border-white/80 text-neutral-800"
+            >
+              <option value="all">
+                All Time ({expenses.length} {expenses.length === 1 ? "bill" : "bills"})
+              </option>
+              {monthOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label} ({opt.count} {opt.count === 1 ? "bill" : "bills"})
+                </option>
+              ))}
+            </StyledSelect>
+          </div>
+        </div>
+
+        {/* KPI Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+          <div className="bg-white/55 backdrop-blur-xl border border-white/65 rounded-[24px] p-4 sm:p-5 shadow-none min-w-0 flex flex-col justify-between">
+            <div>
+              <span className="text-[11px] sm:text-xs font-light text-neutral-500 block">
+                {effectiveSelectedMonth === "all"
+                  ? "Total business expenses (All time)"
+                  : `Total expenses (${summary.selectedMonthLabel})`}
+              </span>
+              <div className="text-2xl sm:text-3xl font-semibold text-neutral-900 mt-1 tracking-tight">
+                {formatINR(summary.scopedTotal)}
+              </div>
             </div>
-            <p className="text-[10px] sm:text-[11px] font-light text-neutral-500 mt-0.5 truncate">
-              Aryan {formatINR(payerTotals.Aryan)} · Yug {formatINR(payerTotals.Yug)} · Other{" "}
-              {formatINR(payerTotals.Other)}
+            <p className="text-[10px] sm:text-[11px] font-light text-neutral-500 mt-1.5">
+              {effectiveSelectedMonth === "all"
+                ? `Across all ${summary.allTimeCount} ${summary.allTimeCount === 1 ? "bill" : "bills"} · This month: ${formatINR(summary.currentMonthTotal)}`
+                : `All-time business spend: ${formatINR(summary.allTimeTotal)} (${summary.allTimeCount} ${summary.allTimeCount === 1 ? "bill" : "bills"})`}
             </p>
+          </div>
+
+          <div className="bg-white/55 backdrop-blur-xl border border-white/65 rounded-[24px] p-4 sm:p-5 shadow-none min-w-0 flex flex-col justify-between">
+            <div>
+              <span className="text-[11px] sm:text-xs font-light text-neutral-500 block">
+                Expenses distribution (
+                {effectiveSelectedMonth === "all" ? "All time" : summary.selectedMonthLabel})
+              </span>
+              <div className="text-2xl sm:text-3xl font-semibold text-neutral-900 mt-1 tracking-tight truncate">
+                {summary.topPayer
+                  ? `${summary.topPayer.payer} (${summary.topPayer.percentage}%)`
+                  : "No expenses yet"}
+              </div>
+              {summary.scopedTotal > 0 && (
+                <div
+                  className="h-2 w-full rounded-full overflow-hidden bg-black/5 flex gap-0.5 mt-2"
+                  aria-label="Expense distribution bar by payer"
+                >
+                  {summary.payerDistribution
+                    .filter((item) => item.amount > 0)
+                    .map((item) => (
+                      <div
+                        key={item.payer}
+                        title={`${item.payer}: ${formatINR(item.amount)} (${item.percentage}%)`}
+                        style={{ width: `${Math.max(4, item.percentage)}%` }}
+                        className={`h-full ${PAYER_BAR_CLASSES[item.payer]} transition-all duration-300`}
+                      />
+                    ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-light text-neutral-600 mt-1.5">
+              {summary.payerDistribution.map((item) => (
+                <span key={item.payer} className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${PAYER_BAR_CLASSES[item.payer]}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {item.payer} {formatINR(item.amount)}
+                  </span>
+                </span>
+              ))}
+            </div>
           </div>
 
           <div className="bg-white/55 backdrop-blur-xl border border-white/65 rounded-[24px] p-4 sm:p-5 shadow-none flex items-center justify-between gap-2 min-w-0">
             <div className="min-w-0">
               <span className="text-[11px] sm:text-xs font-light text-neutral-500 block">
-                Logged records
+                {effectiveSelectedMonth === "all"
+                  ? "Logged records (All time)"
+                  : `Logged records (${summary.selectedMonthLabel})`}
               </span>
               <p className="text-sm font-normal text-neutral-900 mt-0.5">
-                {expenses.length} Expense Bills
+                {summary.scopedCount} Expense {summary.scopedCount === 1 ? "Bill" : "Bills"}
+              </p>
+              <p className="text-[10px] sm:text-[11px] font-light text-neutral-500 mt-0.5">
+                {filteredExpenses.length !== summary.scopedCount
+                  ? `Showing ${filteredExpenses.length} filtered bills`
+                  : "Applied to net profit"}
               </p>
             </div>
             <Link
@@ -236,7 +308,9 @@ export default function ExpensesPage() {
               </div>
             ) : filteredExpenses.length === 0 ? (
               <div className="py-10 text-center text-xs text-neutral-500">
-                No expenses recorded yet.
+                {expenses.length === 0
+                  ? "No expenses recorded yet."
+                  : "No expenses match the selected month, payer, or search."}
               </div>
             ) : (
               filteredExpenses.map((exp) => (
@@ -363,7 +437,9 @@ export default function ExpensesPage() {
                 ) : filteredExpenses.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-12 text-center text-xs text-neutral-500">
-                      No expenses recorded yet.
+                      {expenses.length === 0
+                        ? "No expenses recorded yet."
+                        : "No expenses match the selected month, payer, or search."}
                     </td>
                   </tr>
                 ) : (

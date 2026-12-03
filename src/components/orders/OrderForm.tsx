@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -13,6 +13,11 @@ import {
   UserPlus,
   Lock,
   Info,
+  Check,
+  Package,
+  Layers,
+  FlaskConical,
+  ShoppingBag,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -22,15 +27,16 @@ import { getCustomers, Customer, CustomerCategory } from "@/lib/services/custome
 import { getProducts } from "@/lib/services/products";
 import { createClient } from "@/lib/supabase/client";
 import { StyledSelect } from "@/components/ui/StyledSelect";
+import { SearchableCombobox } from "@/components/ui/SearchableCombobox";
 import { CUSTOMER_CATEGORY_META } from "@/lib/customers/customer-category";
 import {
-  type CategoryVariantLike,
   filterVariantsForCustomerCategory,
   findMatchingVariantForCategory,
   formatVariantPackDisplay,
   getCategoryVariantSellingPrice,
   getLineStockAndCostForSource,
   resolveDefaultLineStockSource,
+  resolveVariantPackagingType,
 } from "@/lib/products/variant-category";
 import {
   deriveBaseUnitPriceFromOverride,
@@ -41,26 +47,46 @@ import {
   resolveLoadedLinePackaging,
   type StockDeductionSource,
 } from "@/lib/orders/order-packaging";
+import {
+  filterCustomersByQuery,
+  filterVariantsByQuery,
+  formatCustomerOptionLabel,
+  formatVariantSearchLabel,
+  getVariantStockSummary,
+  type SearchableVariantOption,
+} from "@/lib/orders/order-picker";
 import { LineStockSourceSelector } from "@/components/orders/LineStockSourceSelector";
 
-interface VariantOption extends CategoryVariantLike {
-  variant_id: string;
-  prod_name: string;
-  pack: string;
-}
+type VariantOption = SearchableVariantOption;
 
 interface OrderLine {
   variant_id: string;
   product_name: string;
   pack_size: string;
-  quantity: number;
+  quantity: number | "";
   base_unit_price: number;
-  unit_price: number;
+  unit_price: number | "";
   cost_price: number;
   stock_available: number;
   stock_source: StockDeductionSource;
   packaging_mode: LinePackagingMode;
   line_packaging_total: number | "";
+}
+
+function createEmptyOrderLine(): OrderLine {
+  return {
+    variant_id: "",
+    product_name: "",
+    pack_size: "",
+    quantity: "",
+    base_unit_price: 0,
+    unit_price: "",
+    cost_price: 0,
+    stock_available: 0,
+    stock_source: "auto",
+    packaging_mode: "loose",
+    line_packaging_total: "",
+  };
 }
 
 const EDIT_STATUS_OPTIONS = [
@@ -72,17 +98,11 @@ const EDIT_STATUS_OPTIONS = [
   { value: "cancelled", label: "Cancelled" },
 ];
 
-function getCustomerOptionLabel(c: Customer): string {
-  const firm = (c.raw_shop_name || "").trim();
-  if (firm && firm.toLowerCase() !== c.name.trim().toLowerCase()) {
-    return `${firm} (${c.name})`;
-  }
-  return c.name;
-}
-
 export function OrderForm({ orderId }: { orderId?: string }) {
   const isEditMode = Boolean(orderId);
   const router = useRouter();
+  const customerInputRef = useRef<HTMLInputElement>(null);
+  const productInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -170,44 +190,14 @@ export function OrderForm({ orderId }: { orderId?: string }) {
           setAllVariants(flattened);
           const initialCust =
             (preselectedCustId && custs.find((c) => c.id === preselectedCustId)) ||
-            custs[0] ||
             null;
           if (initialCust) {
             setCustomer(initialCust.id);
+          } else {
+            setCustomer("");
           }
 
-          const initialCategory: CustomerCategory = initialCust?.type || "retailer";
-          const initialEligible = filterVariantsForCustomerCategory(flattened, initialCategory);
-          if (initialEligible.length > 0) {
-            const first = initialEligible[0];
-            const defaultSrc = resolveDefaultLineStockSource({
-              variant: first,
-              allCatalogVariants: flattened,
-              customerCategory: initialCategory,
-            });
-            const stockInfo = getLineStockAndCostForSource({
-              variant: first,
-              allCatalogVariants: flattened,
-              customerCategory: initialCategory,
-              stockSource: defaultSrc,
-            });
-            const basePrice = getCategoryVariantSellingPrice(first, initialCategory);
-            setLines([
-              {
-                variant_id: first.variant_id,
-                product_name: first.prod_name,
-                pack_size: first.pack,
-                quantity: 1,
-                base_unit_price: basePrice,
-                unit_price: basePrice,
-                cost_price: stockInfo.costPrice,
-                stock_available: stockInfo.availableUnits,
-                stock_source: defaultSrc,
-                packaging_mode: "loose",
-                line_packaging_total: "",
-              },
-            ]);
-          }
+          setLines([createEmptyOrderLine()]);
           return;
         }
 
@@ -419,48 +409,18 @@ export function OrderForm({ orderId }: { orderId?: string }) {
     const nextCategory: CustomerCategory = nextCust?.type || "retailer";
     const nextEligible = filterVariantsForCustomerCategory(allVariants, nextCategory);
 
-    if (nextEligible.length === 0) {
-      setLines([]);
-      return;
-    }
-
     setLines((prev) => {
       if (prev.length === 0) {
-        const first = nextEligible[0];
-        const defaultSrc = resolveDefaultLineStockSource({
-          variant: first,
-          allCatalogVariants: allVariants,
-          customerCategory: nextCategory,
-        });
-        const stockInfo = getLineStockAndCostForSource({
-          variant: first,
-          allCatalogVariants: allVariants,
-          customerCategory: nextCategory,
-          stockSource: defaultSrc,
-        });
-        const basePrice = getCategoryVariantSellingPrice(first, nextCategory);
-        return [
-          {
-            variant_id: first.variant_id,
-            product_name: first.prod_name,
-            pack_size: first.pack,
-            quantity: 1,
-            base_unit_price: basePrice,
-            unit_price: basePrice,
-            cost_price: stockInfo.costPrice,
-            stock_available: stockInfo.availableUnits,
-            stock_source: defaultSrc,
-            packaging_mode: "loose",
-            line_packaging_total: "",
-          },
-        ];
+        return [createEmptyOrderLine()];
       }
 
       return prev.map((line) => {
+        if (!line.variant_id) return line;
         const currentVar = allVariants.find((v) => v.variant_id === line.variant_id);
         const matched =
           findMatchingVariantForCategory(currentVar, allVariants, nextCategory) ||
           nextEligible[0];
+        if (!matched) return createEmptyOrderLine();
         const defaultSrc = resolveDefaultLineStockSource({
           variant: matched,
           allCatalogVariants: allVariants,
@@ -492,43 +452,15 @@ export function OrderForm({ orderId }: { orderId?: string }) {
 
   const addLine = () => {
     if (itemsLocked) return;
-    if (eligibleVariants.length === 0) {
-      toast.error(`No products or packages configured for ${categoryMeta.label} customers yet`);
-      return;
-    }
-    const picked = eligibleVariants[lines.length % eligibleVariants.length];
-    const defaultSrc = resolveDefaultLineStockSource({
-      variant: picked,
-      allCatalogVariants: allVariants,
-      customerCategory: activeCategory,
-    });
-    const stockInfo = getLineStockAndCostForSource({
-      variant: picked,
-      allCatalogVariants: allVariants,
-      customerCategory: activeCategory,
-      stockSource: defaultSrc,
-    });
-    const basePrice = getCategoryVariantSellingPrice(picked, activeCategory);
-    setLines([
-      ...lines,
-      {
-        variant_id: picked.variant_id,
-        product_name: picked.prod_name,
-        pack_size: picked.pack,
-        quantity: 1,
-        base_unit_price: basePrice,
-        unit_price: basePrice,
-        cost_price: stockInfo.costPrice,
-        stock_available: stockInfo.availableUnits,
-        stock_source: defaultSrc,
-        packaging_mode: "loose",
-        line_packaging_total: "",
-      },
-    ]);
+    setLines((prev) => [...prev, createEmptyOrderLine()]);
   };
 
   const handleProductChange = (idx: number, variantId: string) => {
     if (itemsLocked) return;
+    if (!variantId) {
+      setLines((prev) => prev.map((item, i) => (i === idx ? createEmptyOrderLine() : item)));
+      return;
+    }
     const match = allVariants.find((p) => p.variant_id === variantId);
     if (!match) return;
     const defaultSrc = resolveDefaultLineStockSource({
@@ -544,11 +476,14 @@ export function OrderForm({ orderId }: { orderId?: string }) {
     });
     const basePrice = getCategoryVariantSellingPrice(match, activeCategory);
     const copy = [...lines];
+    const currentQty = Number(copy[idx]?.quantity);
+    const resolvedQty = Number.isFinite(currentQty) && currentQty > 0 ? currentQty : 1;
     copy[idx] = {
       ...copy[idx],
       variant_id: match.variant_id,
       product_name: match.prod_name,
       pack_size: match.pack,
+      quantity: resolvedQty,
       base_unit_price: basePrice,
       unit_price: basePrice,
       cost_price: stockInfo.costPrice,
@@ -596,9 +531,10 @@ export function OrderForm({ orderId }: { orderId?: string }) {
       stockSource: nextSource,
     });
     const nextPkgInput = nextMode === "loose" ? "" : line.line_packaging_total;
+    const safeQty = Number(line.quantity) || 0;
     const { unitPrice } = recalculateLinePriceForPackaging({
       baseUnitPrice: line.base_unit_price,
-      quantity: line.quantity,
+      quantity: safeQty,
       packagingMode: nextMode,
       linePackagingTotal: nextPkgInput,
       customerCategory: activeCategory,
@@ -619,9 +555,10 @@ export function OrderForm({ orderId }: { orderId?: string }) {
     if (itemsLocked) return;
     const copy = [...lines];
     const line = copy[idx];
+    const safeQty = Number(line.quantity) || 0;
     const { unitPrice } = recalculateLinePriceForPackaging({
       baseUnitPrice: line.base_unit_price,
-      quantity: line.quantity,
+      quantity: safeQty,
       packagingMode: line.packaging_mode,
       linePackagingTotal: nextTotal,
       customerCategory: activeCategory,
@@ -634,13 +571,19 @@ export function OrderForm({ orderId }: { orderId?: string }) {
     setLines(copy);
   };
 
-  const handleLineQtyChange = (idx: number, nextQty: number) => {
+  const handleLineQtyChange = (idx: number, nextQty: number | "") => {
     if (itemsLocked) return;
     const copy = [...lines];
     const line = copy[idx];
+    if (!line.variant_id) {
+      copy[idx] = { ...line, quantity: nextQty };
+      setLines(copy);
+      return;
+    }
+    const numericQty = nextQty === "" ? 0 : Number(nextQty) || 0;
     const { unitPrice } = recalculateLinePriceForPackaging({
       baseUnitPrice: line.base_unit_price,
-      quantity: nextQty,
+      quantity: numericQty,
       packagingMode: line.packaging_mode,
       linePackagingTotal: line.line_packaging_total,
       customerCategory: activeCategory,
@@ -653,13 +596,20 @@ export function OrderForm({ orderId }: { orderId?: string }) {
     setLines(copy);
   };
 
-  const handleLineUnitPriceChange = (idx: number, nextUnitPrice: number) => {
+  const handleLineUnitPriceChange = (idx: number, nextUnitPrice: number | "") => {
     if (itemsLocked) return;
     const copy = [...lines];
     const line = copy[idx];
+    if (!line.variant_id) {
+      copy[idx] = { ...line, unit_price: nextUnitPrice };
+      setLines(copy);
+      return;
+    }
+    const numericPrice = nextUnitPrice === "" ? 0 : Number(nextUnitPrice) || 0;
+    const safeQty = Number(line.quantity) || 0;
     const nextBase = deriveBaseUnitPriceFromOverride({
-      enteredUnitPrice: nextUnitPrice,
-      quantity: line.quantity,
+      enteredUnitPrice: numericPrice,
+      quantity: safeQty,
       packagingMode: line.packaging_mode,
       linePackagingTotal: line.line_packaging_total,
       customerCategory: activeCategory,
@@ -688,15 +638,33 @@ export function OrderForm({ orderId }: { orderId?: string }) {
 
   const handleSave = async (targetStatus: string) => {
     if (!customer) {
-      toast.error("Please select a customer");
+      toast.error("Please search and select a customer");
+      customerInputRef.current?.focus();
       return;
     }
     if (!orderDate || !/^\d{4}-\d{2}-\d{2}$/.test(orderDate)) {
       toast.error("Please pick a valid order date");
       return;
     }
-    if (lines.length === 0 || lines.some((l) => !l.variant_id || l.quantity <= 0)) {
-      toast.error("Please add at least one valid product line with quantity > 0");
+    if (lines.length === 0) {
+      toast.error("Please add at least one product item");
+      return;
+    }
+    const invalidRowIdx = lines.findIndex(
+      (l) => !l.variant_id || (Number(l.quantity) || 0) <= 0
+    );
+    if (invalidRowIdx !== -1) {
+      const invalidLine = lines[invalidRowIdx];
+      if (!invalidLine.variant_id) {
+        toast.error(
+          `Please select a product for item row #${invalidRowIdx + 1} (or remove empty row)`
+        );
+        productInputRefs.current[invalidRowIdx]?.focus();
+      } else {
+        toast.error(
+          `Please enter a quantity greater than 0 for ${invalidLine.product_name || `item #${invalidRowIdx + 1}`}`
+        );
+      }
       return;
     }
 
@@ -708,19 +676,23 @@ export function OrderForm({ orderId }: { orderId?: string }) {
         status: targetStatus,
         notes: notes || null,
         packaging_charge: 0,
-        items: lines.map((l) => ({
-          product_variant_id: l.variant_id,
-          quantity: l.quantity,
-          unit_price: Number(l.unit_price) || 0,
-          stock_source: l.stock_source,
-          line_packaging_total: recalculateLinePriceForPackaging({
-            baseUnitPrice: l.base_unit_price,
-            quantity: l.quantity,
-            packagingMode: l.packaging_mode,
-            linePackagingTotal: l.line_packaging_total,
-            customerCategory: activeCategory,
-          }).activePackagingTotal,
-        })),
+        items: lines.map((l) => {
+          const qty = Number(l.quantity) || 0;
+          const unitPrice = Number(l.unit_price) || 0;
+          return {
+            product_variant_id: l.variant_id,
+            quantity: qty,
+            unit_price: unitPrice,
+            stock_source: l.stock_source,
+            line_packaging_total: recalculateLinePriceForPackaging({
+              baseUnitPrice: l.base_unit_price,
+              quantity: qty,
+              packagingMode: l.packaging_mode,
+              linePackagingTotal: l.line_packaging_total,
+              customerCategory: activeCategory,
+            }).activePackagingTotal,
+          };
+        }),
       };
 
       const res = await fetch(isEditMode ? `/api/orders/${orderId}` : "/api/orders", {
@@ -858,27 +830,67 @@ export function OrderForm({ orderId }: { orderId?: string }) {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="min-w-0">
-                    <label
-                      htmlFor="order-customer-select"
-                      className="block text-xs font-light text-neutral-600 mb-1.5"
-                    >
-                      Select Customer <span aria-hidden="true">*</span>
-                    </label>
-                    <StyledSelect
+                    <SearchableCombobox
                       id="order-customer-select"
                       name="customer_id"
+                      label="Select Customer"
                       required
                       disabled={itemsLocked}
+                      placeholder="Search customer by name, shop, phone, or city..."
                       value={customer}
-                      onChange={(e) => handleCustomerChange(e.target.value)}
-                      className="h-10 py-0 text-xs bg-white/80 border-white/80 disabled:opacity-60"
-                    >
-                      {customerList.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {getCustomerOptionLabel(c)}
-                        </option>
-                      ))}
-                    </StyledSelect>
+                      selectedDisplayValue={
+                        selectedCustomerObj ? formatCustomerOptionLabel(selectedCustomerObj) : ""
+                      }
+                      items={customerList}
+                      getItemId={(c) => c.id}
+                      filterItems={filterCustomersByQuery}
+                      inputRef={customerInputRef}
+                      dropdownMinWidth={320}
+                      emptyMessage="No customers match your search."
+                      onClear={() => handleCustomerChange("")}
+                      onSelect={(c) => handleCustomerChange(c.id)}
+                      className="bg-white/80 border-white/80"
+                      renderItem={(c, { selected }) => {
+                        const meta = CUSTOMER_CATEGORY_META[c.type] || CUSTOMER_CATEGORY_META.retailer;
+                        return (
+                          <div className="flex items-start justify-between gap-2.5 min-w-0">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-xs font-semibold truncate">
+                                  {formatCustomerOptionLabel(c)}
+                                </span>
+                                {selected && (
+                                  <Check
+                                    className="w-3.5 h-3.5 text-[#E0FE52] shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                              <div
+                                className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] mt-0.5 ${
+                                  selected ? "text-neutral-300" : "text-neutral-500"
+                                }`}
+                              >
+                                {c.phone && <span>{c.phone}</span>}
+                                {c.city && <span>• {c.city}</span>}
+                                {c.customer_code && (
+                                  <span className="font-mono">• {c.customer_code}</span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
+                                selected
+                                  ? "bg-white/15 text-[#E0FE52]"
+                                  : "bg-black/[0.06] text-neutral-800"
+                              }`}
+                            >
+                              {meta.shortLabel}
+                            </span>
+                          </div>
+                        );
+                      }}
+                    />
 
                     {selectedCustomerObj && (
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -968,7 +980,9 @@ export function OrderForm({ orderId }: { orderId?: string }) {
                 <div>
                   <h2 className="text-base font-normal text-neutral-900">Order Items</h2>
                   <p className="text-xs font-light text-neutral-500">
-                    Showing products &amp; prices configured for {categoryMeta.label} customers
+                    {selectedCustomerObj
+                      ? `Showing products & prices configured for ${categoryMeta.label} customers`
+                      : "Select a customer above to apply Wholesaler, Retailer, or Reseller rates"}
                   </p>
                 </div>
                 {!itemsLocked && (
@@ -1002,6 +1016,9 @@ export function OrderForm({ orderId }: { orderId?: string }) {
                     const packRate = Number(line.unit_price) || 0;
                     const lineTotal = (Number(line.quantity) || 0) * packRate;
                     const lineVariant = allVariants.find((v) => v.variant_id === line.variant_id);
+                    const selectedVariantLabel = lineVariant
+                      ? formatVariantSearchLabel(lineVariant)
+                      : "";
 
                     return (
                       <div
@@ -1009,29 +1026,133 @@ export function OrderForm({ orderId }: { orderId?: string }) {
                         className="p-4 rounded-2xl bg-white/60 border border-white/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
                       >
                         <div className="sm:col-span-5 min-w-0">
-                          <label
-                            htmlFor={`order-variant-${idx}`}
-                            className="block text-[11px] font-light text-neutral-600 mb-1"
-                          >
-                            Select Product &amp; Package <span aria-hidden="true">*</span>
-                          </label>
-                          <StyledSelect
+                          <SearchableCombobox
                             id={`order-variant-${idx}`}
-                            aria-label="Select Product & Package"
+                            label="Select Product & Package"
+                            required
                             disabled={itemsLocked}
+                            placeholder="Search product, pack, or SKU..."
                             value={line.variant_id}
-                            onChange={(e) => handleProductChange(idx, e.target.value)}
-                            className="h-10 py-0 text-xs bg-white/90 border-black/10 disabled:opacity-60"
-                          >
-                            {eligibleVariants.map((p) => {
+                            selectedDisplayValue={selectedVariantLabel}
+                            items={eligibleVariants}
+                            getItemId={(p) => p.variant_id}
+                            filterItems={filterVariantsByQuery}
+                            inputRef={{
+                              get current() {
+                                return productInputRefs.current[idx] ?? null;
+                              },
+                              set current(el: HTMLInputElement | null) {
+                                productInputRefs.current[idx] = el;
+                              },
+                            }}
+                            dropdownMinWidth={340}
+                            emptyMessage={
+                              eligibleVariants.length === 0
+                                ? `No products configured for ${categoryMeta.label} pricing.`
+                                : "No products match your search."
+                            }
+                            helperFooter={
+                              !customer ? (
+                                <span>
+                                  Tip: Select a customer first so rates automatically match
+                                  Wholesaler, Retailer, or Reseller pricing.
+                                </span>
+                              ) : undefined
+                            }
+                            onClear={() => handleProductChange(idx, "")}
+                            onSelect={(p) => handleProductChange(idx, p.variant_id)}
+                            renderItem={(p, { selected }) => {
                               const catPrice = getCategoryVariantSellingPrice(p, activeCategory);
+                              const stock = getVariantStockSummary(p, allVariants);
+                              const pkgType = resolveVariantPackagingType(p);
                               return (
-                                <option key={p.variant_id} value={p.variant_id}>
-                                  {p.prod_name} — {formatVariantPackDisplay(p)} ({formatINR(catPrice)})
-                                </option>
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div
+                                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                                      selected
+                                        ? "bg-white/15 border-white/20 text-[#E0FE52]"
+                                        : p.is_combo
+                                        ? "bg-violet-50 border-violet-200/70 text-violet-700"
+                                        : pkgType === "bottle"
+                                        ? "bg-sky-50 border-sky-200/70 text-sky-700"
+                                        : pkgType === "pouch"
+                                        ? "bg-amber-50 border-amber-200/70 text-amber-700"
+                                        : "bg-neutral-100 border-black/5 text-neutral-700"
+                                    }`}
+                                    aria-hidden="true"
+                                  >
+                                    {p.is_combo ? (
+                                      <Layers className="w-4 h-4" />
+                                    ) : pkgType === "bottle" ? (
+                                      <FlaskConical className="w-4 h-4" />
+                                    ) : pkgType === "pouch" ? (
+                                      <ShoppingBag className="w-4 h-4" />
+                                    ) : (
+                                      <Package className="w-4 h-4" />
+                                    )}
+                                  </div>
+
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span className="text-xs font-semibold truncate">
+                                        {p.prod_name}
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
+                                          selected
+                                            ? "bg-white/15 text-white"
+                                            : "bg-black/[0.06] text-neutral-700"
+                                        }`}
+                                      >
+                                        {formatVariantPackDisplay(p)}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] mt-0.5 ${
+                                        selected ? "text-neutral-300" : "text-neutral-500"
+                                      }`}
+                                    >
+                                      {p.sku && <span className="font-mono">{p.sku}</span>}
+                                      <span
+                                        className={
+                                          selected
+                                            ? stock.tone === "ok"
+                                              ? "text-[#E0FE52]"
+                                              : "text-rose-300"
+                                            : stock.tone === "ok"
+                                            ? "text-emerald-700 font-medium"
+                                            : "text-rose-600 font-medium"
+                                        }
+                                      >
+                                        {stock.label}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="text-right shrink-0 flex items-center gap-2">
+                                    <div>
+                                      <div className="text-xs font-semibold">
+                                        {formatINR(catPrice)}
+                                      </div>
+                                      <div
+                                        className={`text-[10px] ${
+                                          selected ? "text-neutral-300" : "text-neutral-500"
+                                        }`}
+                                      >
+                                        {categoryMeta.shortLabel}
+                                      </div>
+                                    </div>
+                                    {selected && (
+                                      <Check
+                                        className="w-3.5 h-3.5 text-[#E0FE52] shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                  </div>
+                                </div>
                               );
-                            })}
-                          </StyledSelect>
+                            }}
+                          />
                         </div>
 
                         <div className="sm:col-span-2 min-w-0">
@@ -1046,11 +1167,13 @@ export function OrderForm({ orderId }: { orderId?: string }) {
                             type="number"
                             min="1"
                             step="any"
+                            placeholder="0"
                             disabled={itemsLocked}
                             value={line.quantity}
-                            onChange={(e) =>
-                              handleLineQtyChange(idx, Number(e.target.value))
-                            }
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              handleLineQtyChange(idx, raw === "" ? "" : Number(raw));
+                            }}
                             className="w-full h-10 px-3 text-xs bg-white/90 rounded-full border border-black/10 text-neutral-900 text-center font-normal disabled:opacity-60"
                           />
                         </div>
@@ -1067,11 +1190,13 @@ export function OrderForm({ orderId }: { orderId?: string }) {
                             type="number"
                             min="0"
                             step="any"
+                            placeholder="—"
                             disabled={itemsLocked}
                             value={line.unit_price}
-                            onChange={(e) =>
-                              handleLineUnitPriceChange(idx, Number(e.target.value))
-                            }
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              handleLineUnitPriceChange(idx, raw === "" ? "" : Number(raw));
+                            }}
                             className="w-full h-10 px-3 text-xs bg-white/90 rounded-full border border-black/10 text-neutral-900 text-right font-normal disabled:opacity-60"
                           />
                         </div>
@@ -1099,19 +1224,19 @@ export function OrderForm({ orderId }: { orderId?: string }) {
                         </div>
 
                         {/* Dynamic Per-Row Packaging & Stock Source Selector */}
-                        {!itemsLocked && (
+                        {!itemsLocked && lineVariant && (
                           <div className="sm:col-span-12">
                             <LineStockSourceSelector
                               lineKey={`order-line-${idx}`}
                               variant={lineVariant}
                               allVariants={allVariants}
                               customerCategory={activeCategory}
-                              quantity={line.quantity}
+                              quantity={Number(line.quantity) || 0}
                               stockSource={line.stock_source}
                               packagingMode={line.packaging_mode}
                               linePackagingTotal={line.line_packaging_total}
                               baseCostPrice={line.cost_price}
-                              unitPrice={line.unit_price}
+                              unitPrice={Number(line.unit_price) || 0}
                               onChangeMode={(nextMode) =>
                                 handleLinePackagingModeChange(idx, nextMode)
                               }
@@ -1134,7 +1259,9 @@ export function OrderForm({ orderId }: { orderId?: string }) {
               <div className="pt-4 border-t border-white/40 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
                 <div className="min-w-0">
                   <span className="text-xs font-light text-neutral-500">
-                    Estimated Bill Total ({categoryMeta.label} Rates):
+                    {selectedCustomerObj
+                      ? `Estimated Bill Total (${categoryMeta.label} Rates):`
+                      : "Estimated Bill Total (Select customer to apply category rates):"}
                   </span>
                   <div className="text-2xl sm:text-3xl font-semibold text-neutral-900 tracking-tight">
                     {formatINR(orderSubtotal)}
