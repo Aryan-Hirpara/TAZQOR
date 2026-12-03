@@ -94,7 +94,7 @@ function PaymentCollectorModalBody({
     if (submitting) return;
 
     if (!isValidPaymentCollector(collectedBy)) {
-      setError("Please select who collected this payment (Aryan, Yug, or Other).");
+      setError("Please select who collected this payment (Aryan, Yug, Business Bank, or Other).");
       collectorRef.current?.focus();
       return;
     }

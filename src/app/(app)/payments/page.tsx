@@ -31,6 +31,7 @@ import type { NormalizedPaymentRow } from "@/app/api/payments/route";
 const COLLECTOR_BADGE_CLASSES: Record<PaymentCollectorStatus, string> = {
   Aryan: "bg-neutral-900 text-[#E0FE52] border-neutral-900",
   Yug: "bg-sky-50 text-sky-800 border-sky-200/80",
+  "Business Bank": "bg-emerald-50 text-emerald-800 border-emerald-200/80",
   Other: "bg-white/80 text-neutral-800 border-black/10",
   Unassigned: "bg-amber-50 text-amber-800 border-amber-200/80",
 };
@@ -38,6 +39,7 @@ const COLLECTOR_BADGE_CLASSES: Record<PaymentCollectorStatus, string> = {
 const COLLECTOR_BAR_CLASSES: Record<PaymentCollectorStatus, string> = {
   Aryan: "bg-neutral-900",
   Yug: "bg-sky-500",
+  "Business Bank": "bg-emerald-500",
   Other: "bg-neutral-400",
   Unassigned: "bg-amber-400",
 };

@@ -1,4 +1,4 @@
-export const EXPENSE_PAYERS = ["Aryan", "Yug", "Other"] as const;
+export const EXPENSE_PAYERS = ["Aryan", "Yug", "Business Bank", "Other"] as const;
 export type ExpensePayer = (typeof EXPENSE_PAYERS)[number];
 
 export const EXPENSE_PAYMENT_METHODS = [
@@ -36,10 +36,25 @@ export interface ExpenseRecord {
 }
 
 const FALLBACK_PREFIX_RE =
-  /^\[Expense:\s*([\s\S]+?)\s*\|\s*Paid by:\s*(Aryan|Yug|Other)\](?:\r?\n([\s\S]*))?$/;
+  /^\[Expense:\s*([\s\S]+?)\s*\|\s*Paid by:\s*(Aryan|Yug|Business Bank|Other)\](?:\r?\n([\s\S]*))?$/;
 
 export function isValidExpensePayer(value: unknown): value is ExpensePayer {
   return typeof value === "string" && (EXPENSE_PAYERS as readonly string[]).includes(value);
+}
+
+export function isMissingColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === "PGRST204" || error.code === "42703") return true;
+  const msg = (error.message || "").toLowerCase();
+  return msg.includes("expense_name") || msg.includes("paid_by");
+}
+
+export function isExpensePayerConstraintError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = (error.message || "").toLowerCase();
+  return error.code === "23514" && msg.includes("expenses_paid_by_check");
 }
 
 export function isAllowedBillMimeType(mimeType: string): boolean {
@@ -135,12 +150,5 @@ export function parseExpenseRow(row: RawExpenseDbRow): ExpenseRecord {
     bill_file_name: extractBillFileName(receiptUrl),
     bill_kind: inferBillKind(receiptUrl),
   };
-}
-
-export function isMissingColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
-  if (!error) return false;
-  if (error.code === "PGRST204" || error.code === "42703") return true;
-  const msg = (error.message || "").toLowerCase();
-  return msg.includes("expense_name") || msg.includes("paid_by");
 }
 

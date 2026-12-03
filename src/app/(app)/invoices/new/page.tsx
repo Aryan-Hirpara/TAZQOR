@@ -687,7 +687,7 @@ function NewInvoiceForm() {
         invoiceTotals.grandTotal > 0 &&
         !isValidPaymentCollector(paymentCollectedBy)
       ) {
-        toast.error("Please select who collected this payment (Aryan, Yug, or Other).");
+        toast.error("Please select who collected this payment (Aryan, Yug, Business Bank, or Other).");
         document.getElementById("new-bill-collected-by")?.focus();
         return;
       }

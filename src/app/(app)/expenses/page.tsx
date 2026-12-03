@@ -24,12 +24,14 @@ import {
 const PAYER_BADGE_CLASSES: Record<ExpensePayer, string> = {
   Aryan: "bg-neutral-900 text-[#E0FE52] border-neutral-900",
   Yug: "bg-sky-50 text-sky-800 border-sky-200/80",
+  "Business Bank": "bg-emerald-50 text-emerald-800 border-emerald-200/80",
   Other: "bg-white/80 text-neutral-800 border-black/10",
 };
 
 const PAYER_BAR_CLASSES: Record<ExpensePayer, string> = {
   Aryan: "bg-neutral-900",
   Yug: "bg-sky-500",
+  "Business Bank": "bg-emerald-500",
   Other: "bg-amber-400",
 };
 

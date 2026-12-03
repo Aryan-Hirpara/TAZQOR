@@ -232,7 +232,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          error: "Please select who collected this payment (Aryan, Yug, or Other).",
+          error: "Please select who collected this payment (Aryan, Yug, Business Bank, or Other).",
         },
         { status: 400 }
       );

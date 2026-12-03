@@ -104,11 +104,13 @@ export function computeExpenseDistributionSummary(
   const payerTotals: Record<ExpensePayer, number> = {
     Aryan: 0,
     Yug: 0,
+    "Business Bank": 0,
     Other: 0,
   };
   const payerCounts: Record<ExpensePayer, number> = {
     Aryan: 0,
     Yug: 0,
+    "Business Bank": 0,
     Other: 0,
   };
 
@@ -127,6 +129,7 @@ export function computeExpenseDistributionSummary(
   const roundedPayerTotals: Record<ExpensePayer, number> = {
     Aryan: round2(payerTotals.Aryan),
     Yug: round2(payerTotals.Yug),
+    "Business Bank": round2(payerTotals["Business Bank"]),
     Other: round2(payerTotals.Other),
   };
 

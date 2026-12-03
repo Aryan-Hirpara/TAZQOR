@@ -421,7 +421,7 @@ export default function OrderDetailClient({ id }: { id: string }) {
                       Payment Collections for This Order
                     </h2>
                     <p className="text-[11px] font-light text-neutral-500">
-                      Track how much was collected by Aryan, Yug, or Other on {order.order_number}
+                      Track how much was collected by Aryan, Yug, Business Bank, or Other on {order.order_number}
                     </p>
                   </div>
                 </div>
@@ -454,7 +454,7 @@ export default function OrderDetailClient({ id }: { id: string }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 <div className="rounded-2xl bg-white/75 border border-white/90 p-3">
                   <span className="text-[11px] font-light text-neutral-500 block">
                     Total Collected
@@ -477,6 +477,14 @@ export default function OrderDetailClient({ id }: { id: string }) {
                   </span>
                   <span className="text-base font-semibold text-sky-900 mt-0.5 block">
                     {formatINR(paySummary.collectorTotals.Yug)}
+                  </span>
+                </div>
+                <div className="rounded-2xl bg-emerald-50/90 border border-emerald-200/70 p-3">
+                  <span className="text-[11px] font-light text-emerald-700 block">
+                    Business Bank
+                  </span>
+                  <span className="text-base font-semibold text-emerald-900 mt-0.5 block">
+                    {formatINR(paySummary.collectorTotals["Business Bank"])}
                   </span>
                 </div>
                 <div className="rounded-2xl bg-white/75 border border-white/90 p-3">
@@ -517,6 +525,8 @@ export default function OrderDetailClient({ id }: { id: string }) {
                                 ? "bg-neutral-900 text-[#E0FE52] border-neutral-900"
                                 : pay.collected_by === "Yug"
                                 ? "bg-sky-50 text-sky-800 border-sky-200"
+                                : pay.collected_by === "Business Bank"
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                                 : pay.collected_by === "Other"
                                 ? "bg-neutral-100 text-neutral-800 border-black/10"
                                 : "bg-amber-50 text-amber-800 border-amber-200"

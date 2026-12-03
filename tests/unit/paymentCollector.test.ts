@@ -57,6 +57,7 @@ describe("payment-collector helpers", () => {
   it("validates payment collectors strictly", () => {
     expect(isValidPaymentCollector("Aryan")).toBe(true);
     expect(isValidPaymentCollector("Yug")).toBe(true);
+    expect(isValidPaymentCollector("Business Bank")).toBe(true);
     expect(isValidPaymentCollector("Other")).toBe(true);
     expect(isValidPaymentCollector("Unassigned")).toBe(false);
     expect(isValidPaymentCollector("")).toBe(false);
@@ -107,6 +108,7 @@ describe("payment-collector helpers", () => {
     expect(allSummary.collectorTotals).toEqual({
       Aryan: 5000,
       Yug: 3000,
+      "Business Bank": 0,
       Other: 2000,
       Unassigned: 1500,
     });

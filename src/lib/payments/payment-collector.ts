@@ -6,12 +6,12 @@ import {
   toIstYMD,
 } from "@/lib/formatting/dates";
 
-export const PAYMENT_COLLECTORS = ["Aryan", "Yug", "Other"] as const;
+export const PAYMENT_COLLECTORS = ["Aryan", "Yug", "Business Bank", "Other"] as const;
 export type PaymentCollector = (typeof PAYMENT_COLLECTORS)[number];
 export type PaymentCollectorStatus = PaymentCollector | "Unassigned";
 
 const COLLECTOR_TAG_LINE_RE =
-  /^\[Collected by:\s*(Aryan|Yug|Other)\](?:\r?\n([\s\S]*))?$/i;
+  /^\[Collected by:\s*(Aryan|Yug|Business Bank|Other)\](?:\r?\n([\s\S]*))?$/i;
 
 export function isValidPaymentCollector(value: unknown): value is PaymentCollector {
   return (
@@ -25,6 +25,9 @@ export function normalizePaymentCollector(value: unknown): PaymentCollector | nu
   const lower = value.trim().toLowerCase();
   if (lower === "aryan") return "Aryan";
   if (lower === "yug") return "Yug";
+  if (lower === "business bank" || lower === "bank" || lower === "business_bank") {
+    return "Business Bank";
+  }
   if (lower === "other") return "Other";
   return null;
 }
@@ -86,6 +89,15 @@ export function isMissingCollectedByColumnError(
   }
   const msg = (error.message || "").toLowerCase();
   return msg.includes("collected_by") || msg.includes("p_collected_by");
+}
+
+export function isPaymentCollectorConstraintError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  if (error.code === "23514") return true;
+  const msg = (error.message || "").toLowerCase();
+  return msg.includes("payments_collected_by_check") || msg.includes("check constraint");
 }
 
 export interface PaymentCollectionRecordLike {
@@ -161,12 +173,14 @@ export function computePaymentDistributionSummary(
   const collectorTotals: Record<PaymentCollectorStatus, number> = {
     Aryan: 0,
     Yug: 0,
+    "Business Bank": 0,
     Other: 0,
     Unassigned: 0,
   };
   const collectorCounts: Record<PaymentCollectorStatus, number> = {
     Aryan: 0,
     Yug: 0,
+    "Business Bank": 0,
     Other: 0,
     Unassigned: 0,
   };
@@ -187,6 +201,7 @@ export function computePaymentDistributionSummary(
   const roundedTotals: Record<PaymentCollectorStatus, number> = {
     Aryan: round2(collectorTotals.Aryan),
     Yug: round2(collectorTotals.Yug),
+    "Business Bank": round2(collectorTotals["Business Bank"]),
     Other: round2(collectorTotals.Other),
     Unassigned: round2(collectorTotals.Unassigned),
   };

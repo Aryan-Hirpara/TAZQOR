@@ -3,6 +3,7 @@ import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
 import {
   EXPENSE_BILLS_BUCKET,
   formatExpenseDescriptionFallback,
+  isExpensePayerConstraintError,
   isMissingColumnError,
   isOwnedBillPath,
   isValidExpensePayer,
@@ -61,7 +62,7 @@ export async function PATCH(
     }
     if (!isValidExpensePayer(paidBy)) {
       return NextResponse.json(
-        { error: "Who paid this expense is required (Aryan, Yug, or Other)." },
+        { error: "Who paid this expense is required (Aryan, Yug, Business Bank, or Other)." },
         { status: 400 }
       );
     }
@@ -102,6 +103,21 @@ export async function PATCH(
         .from("expenses")
         .update({
           ...baseUpdate,
+          description: formatExpenseDescriptionFallback(expenseName, paidBy, notes),
+        })
+        .eq("id", id)
+        .eq("business_id", auth.session.businessId)
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    } else if (error && isExpensePayerConstraintError(error)) {
+      const retry = await auth.db
+        .from("expenses")
+        .update({
+          ...baseUpdate,
+          expense_name: expenseName,
+          paid_by: "Other",
           description: formatExpenseDescriptionFallback(expenseName, paidBy, notes),
         })
         .eq("id", id)

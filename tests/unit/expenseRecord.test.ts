@@ -13,6 +13,7 @@ describe("expense-record helpers", () => {
   it("validates expense payers strictly", () => {
     expect(isValidExpensePayer("Aryan")).toBe(true);
     expect(isValidExpensePayer("Yug")).toBe(true);
+    expect(isValidExpensePayer("Business Bank")).toBe(true);
     expect(isValidExpensePayer("Other")).toBe(true);
     expect(isValidExpensePayer("Unknown")).toBe(false);
     expect(isValidExpensePayer("")).toBe(false);
@@ -79,6 +80,26 @@ describe("expense-record helpers", () => {
     expect(parsed.description).toBe("");
     expect(parsed.bill_kind).toBe("image");
     expect(extractBillFileName(parsed.receipt_url)).toBe("receipt.jpg");
+  });
+
+  it("decodes Business Bank fallback description even when paid_by falls back to Other", () => {
+    const encoded = formatExpenseDescriptionFallback(
+      "Bank Server Charge",
+      "Business Bank",
+      "NEFT batch fee"
+    );
+    const parsed = parseExpenseRow({
+      id: "exp-bank-fallback",
+      expense_date: "2026-12-03",
+      expense_name: "Bank Server Charge",
+      paid_by: "Other",
+      description: encoded,
+      amount: 250,
+    });
+
+    expect(parsed.paid_by).toBe("Business Bank");
+    expect(parsed.expense_name).toBe("Bank Server Charge");
+    expect(parsed.description).toBe("NEFT batch fee");
   });
 
   it("enforces business ownership on bill storage paths", () => {

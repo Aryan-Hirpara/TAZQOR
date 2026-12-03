@@ -81,7 +81,7 @@ export async function PATCH(
         const sliceAmt = roundMoney(Number(s?.amount) || 0);
         if (!collector || !isValidPaymentCollector(collector)) {
           return NextResponse.json(
-            { success: false, error: "Every split entry must choose Aryan, Yug, or Other." },
+            { success: false, error: "Every split entry must choose Aryan, Yug, Business Bank, or Other." },
             { status: 400 }
           );
         }
@@ -245,7 +245,7 @@ export async function PATCH(
       return NextResponse.json(
         {
           success: false,
-          error: "Please select who collected this payment (Aryan, Yug, or Other).",
+          error: "Please select who collected this payment (Aryan, Yug, Business Bank, or Other).",
         },
         { status: 400 }
       );

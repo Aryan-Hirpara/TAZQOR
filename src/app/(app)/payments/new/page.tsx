@@ -128,7 +128,7 @@ export default function NewPaymentPage() {
       return;
     }
     if (!isValidPaymentCollector(collectedBy)) {
-      toast.error("Please select who collected this payment (Aryan, Yug, or Other)");
+      toast.error("Please select who collected this payment (Aryan, Yug, Business Bank, or Other)");
       return;
     }
     if (numericAmount <= 0) {

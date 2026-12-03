@@ -136,7 +136,7 @@ export function ExpenseForm({
     }
 
     if (!isValidExpensePayer(paidBy)) {
-      setFormError("Please select who paid this expense (Aryan, Yug, or Other).");
+      setFormError("Please select who paid this expense (Aryan, Yug, Business Bank, or Other).");
       paidByRef.current?.focus();
       return;
     }

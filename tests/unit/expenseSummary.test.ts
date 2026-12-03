@@ -89,6 +89,7 @@ describe("expense-summary helpers (All-time + Month-wise distribution)", () => {
     expect(summary.payerTotals).toEqual({
       Aryan: 7000,
       Yug: 3000,
+      "Business Bank": 0,
       Other: 1000,
     });
     expect(summary.topPayer).toEqual({
@@ -110,6 +111,7 @@ describe("expense-summary helpers (All-time + Month-wise distribution)", () => {
     expect(novSummary.payerTotals).toEqual({
       Aryan: 2000,
       Yug: 3000,
+      "Business Bank": 0,
       Other: 0,
     });
     expect(novSummary.topPayer).toEqual({

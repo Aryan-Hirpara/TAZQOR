@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   formatPaymentNotesWithCollector,
   isMissingCollectedByColumnError,
+  isPaymentCollectorConstraintError,
   normalizePaymentCollector,
   type PaymentCollector,
 } from "@/lib/payments/payment-collector";
@@ -113,13 +114,13 @@ export function parseInvoicePaymentInput(
   if (options.requireCollector && amount > 0 && !collectedBy) {
     return {
       payment: null,
-      error: "Please select who collected the payment (Aryan, Yug, or Other).",
+      error: "Please select who collected the payment (Aryan, Yug, Business Bank, or Other).",
     };
   }
   if (input.collected_by !== undefined && input.collected_by !== null && input.collected_by !== "" && !collectedBy) {
     return {
       payment: null,
-      error: "Payment collector must be Aryan, Yug, or Other.",
+      error: "Payment collector must be Aryan, Yug, Business Bank, or Other.",
     };
   }
 
@@ -187,6 +188,23 @@ export async function persistPaymentCollectorOnRow(params: {
     const fallbackRes = await db
       .from("payments")
       .update({ notes: fallbackNotes })
+      .eq("id", paymentId)
+      .eq("business_id", businessId);
+
+    if (fallbackRes.error) {
+      return { ok: false, error: fallbackRes.error.message };
+    }
+    return { ok: true };
+  }
+
+  if (isPaymentCollectorConstraintError(updateRes.error)) {
+    const fallbackNotes = formatPaymentNotesWithCollector(collectedBy, notes);
+    const fallbackRes = await db
+      .from("payments")
+      .update({
+        collected_by: null,
+        notes: fallbackNotes,
+      })
       .eq("id", paymentId)
       .eq("business_id", businessId);
 
