@@ -5,7 +5,9 @@ import Link from "next/link";
 import {
   AlertCircle,
   ArrowUpRight,
+  ChevronDown,
   Edit2,
+  History,
   PieChart,
   Receipt,
   Search,
@@ -61,7 +63,10 @@ export default function DistributionPage() {
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
+  const [showOrderHistory, setShowOrderHistory] = useState(false);
+  const [showExpenseHistory, setShowExpenseHistory] = useState(false);
   const [orderSearch, setOrderSearch] = useState("");
+  const [expenseSearch, setExpenseSearch] = useState("");
   const [onlyUnassigned, setOnlyUnassigned] = useState(false);
   const [editingPayment, setEditingPayment] = useState<EditablePaymentTarget | null>(null);
 
@@ -197,6 +202,27 @@ export default function DistributionPage() {
 
   const scopedExpensesCount = expenseSummary.scopedCount;
 
+  const filteredExpensesHistory = useMemo(() => {
+    const q = expenseSearch.trim().toLowerCase();
+    return expenses.filter((e) => {
+      if (effectiveSelectedMonth !== "all" && !e.date?.startsWith(effectiveSelectedMonth)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        e.expense_name.toLowerCase().includes(q) ||
+        e.vendor.toLowerCase().includes(q) ||
+        e.paid_by.toLowerCase().includes(q) ||
+        e.payment_method.toLowerCase().includes(q)
+      );
+    });
+  }, [expenses, effectiveSelectedMonth, expenseSearch]);
+
+  const paymentTiles =
+    paymentSummary.unassignedCount > 0
+      ? paymentSummary.fullDistribution
+      : paymentSummary.partnerDistribution;
+
   return (
     <div className="min-h-screen pb-12">
       <TopHeader
@@ -254,13 +280,38 @@ export default function DistributionPage() {
               </div>
             </div>
 
-            <Link
-              href="/payments"
-              className="inline-flex items-center gap-1 px-3.5 h-9 rounded-full bg-white/80 hover:bg-black hover:text-white border border-black/10 text-xs font-medium text-neutral-800 transition-all"
-            >
-              <span>All Payments</span>
-              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={showOrderHistory}
+                aria-controls="order-collections-history"
+                onClick={() => setShowOrderHistory((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full border text-xs font-medium transition-all cursor-pointer ${
+                  showOrderHistory
+                    ? "bg-black text-white border-black"
+                    : "bg-white/80 hover:bg-black hover:text-white text-neutral-800 border-black/10"
+                }`}
+              >
+                <History className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {showOrderHistory
+                    ? "Hide History"
+                    : `Show History (${orderCollectionRows.length})`}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${showOrderHistory ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              <Link
+                href="/payments"
+                className="inline-flex items-center gap-1 px-3.5 h-9 rounded-full bg-white/80 hover:bg-black hover:text-white border border-black/10 text-xs font-medium text-neutral-800 transition-all"
+              >
+                <span>All Payments</span>
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
@@ -291,7 +342,13 @@ export default function DistributionPage() {
                   {paymentSummary.unassignedCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => setOnlyUnassigned((prev) => !prev)}
+                      onClick={() => {
+                        setOnlyUnassigned((prev) => {
+                          const next = !prev;
+                          if (next) setShowOrderHistory(true);
+                          return next;
+                        });
+                      }}
                       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer transition-colors ${
                         onlyUnassigned
                           ? "bg-amber-600 text-white border-amber-600"
@@ -313,7 +370,7 @@ export default function DistributionPage() {
                     : paymentSummary.topPartner
                     ? `${paymentSummary.topPartner.collector} (${paymentSummary.topPartner.percentage}%)`
                     : paymentSummary.unassignedCount > 0
-                    ? "Tag old payments below"
+                    ? "Tag old payments in History"
                     : "No collections yet"}
                 </div>
 
@@ -322,7 +379,7 @@ export default function DistributionPage() {
                     className="h-2.5 w-full rounded-full overflow-hidden bg-black/5 flex gap-0.5 mt-2.5"
                     aria-label="Payment distribution bar"
                   >
-                    {paymentSummary.fullDistribution
+                    {paymentTiles
                       .filter((item) => item.amount > 0)
                       .map((item) => (
                         <div
@@ -336,8 +393,14 @@ export default function DistributionPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
-                {paymentSummary.fullDistribution.map((item) => (
+              <div
+                className={`grid gap-2 mt-3 ${
+                  paymentTiles.length === 4
+                    ? "grid-cols-2 sm:grid-cols-4"
+                    : "grid-cols-2 sm:grid-cols-3"
+                }`}
+              >
+                {paymentTiles.map((item) => (
                   <div
                     key={item.collector}
                     className="rounded-xl bg-white/75 border border-white/90 px-3 py-2"
@@ -361,8 +424,12 @@ export default function DistributionPage() {
             </div>
           </div>
 
-          {/* Order-Wise Collections Breakdown Table */}
-          <div className="bg-white/55 backdrop-blur-xl rounded-[28px] border border-white/65 overflow-hidden shadow-none">
+          {/* On-Demand Order-Wise Collections History */}
+          {showOrderHistory && (
+            <div
+              id="order-collections-history"
+              className="bg-white/55 backdrop-blur-xl rounded-[28px] border border-white/65 overflow-hidden shadow-none"
+            >
             <div className="p-4 sm:p-5 border-b border-white/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h4 className="text-xs sm:text-sm font-medium text-neutral-900">
@@ -569,11 +636,12 @@ export default function DistributionPage() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                </table>
                 </div>
               </>
             )}
-          </div>
+            </div>
+          )}
         </section>
 
         {/* ── Section 2: Business Expense Distribution ───────────────────────────── */}
@@ -593,13 +661,38 @@ export default function DistributionPage() {
               </div>
             </div>
 
-            <Link
-              href="/expenses"
-              className="inline-flex items-center gap-1 px-3.5 h-9 rounded-full bg-white/80 hover:bg-black hover:text-white border border-black/10 text-xs font-medium text-neutral-800 transition-all"
-            >
-              <span>All Expenses</span>
-              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={showExpenseHistory}
+                aria-controls="expense-distribution-history"
+                onClick={() => setShowExpenseHistory((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full border text-xs font-medium transition-all cursor-pointer ${
+                  showExpenseHistory
+                    ? "bg-black text-white border-black"
+                    : "bg-white/80 hover:bg-black hover:text-white text-neutral-800 border-black/10"
+                }`}
+              >
+                <History className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {showExpenseHistory
+                    ? "Hide History"
+                    : `Show History (${filteredExpensesHistory.length})`}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${showExpenseHistory ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              <Link
+                href="/expenses"
+                className="inline-flex items-center gap-1 px-3.5 h-9 rounded-full bg-white/80 hover:bg-black hover:text-white border border-black/10 text-xs font-medium text-neutral-800 transition-all"
+              >
+                <span>All Expenses</span>
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
@@ -682,6 +775,116 @@ export default function DistributionPage() {
               </div>
             </div>
           </div>
+
+          {/* On-Demand Business Expense History */}
+          {showExpenseHistory && (
+            <div
+              id="expense-distribution-history"
+              className="bg-white/55 backdrop-blur-xl rounded-[28px] border border-white/65 overflow-hidden shadow-none"
+            >
+              <div className="p-4 sm:p-5 border-b border-white/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-medium text-neutral-900">
+                    Business Expense History
+                  </h4>
+                  <p className="text-[11px] font-light text-neutral-500">
+                    Recorded bills for {expenseSummary.selectedMonthLabel}
+                  </p>
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    aria-label="Filter expense history"
+                    value={expenseSearch}
+                    onChange={(e) => setExpenseSearch(e.target.value)}
+                    placeholder="Search expense, vendor, payer..."
+                    className="w-full h-9 pl-9 pr-3 text-xs bg-white/80 rounded-full border border-black/10 text-neutral-900 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+                  />
+                </div>
+              </div>
+
+              {filteredExpensesHistory.length === 0 ? (
+                <div className="py-10 text-center text-xs text-neutral-500">
+                  No expenses recorded in this period.
+                </div>
+              ) : (
+                <>
+                  <div className="md:hidden p-3 space-y-2.5">
+                    {filteredExpensesHistory.map((exp) => (
+                      <div
+                        key={`dist-exp-m-${exp.id}`}
+                        className="rounded-2xl bg-white/75 border border-white/90 p-3.5 flex items-start justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-[10px] text-neutral-500 block">
+                            {formatDate(exp.date)}
+                          </span>
+                          <p className="font-medium text-neutral-900 truncate">
+                            {exp.expense_name}
+                          </p>
+                          <p className="text-[11px] text-neutral-500 font-light truncate">
+                            Paid by {exp.paid_by} • {exp.payment_method}
+                            {exp.vendor ? ` • ${exp.vendor}` : ""}
+                          </p>
+                        </div>
+                        <span className="font-semibold text-rose-600 shrink-0">
+                          {formatINR(exp.amount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden md:block table-wrapper">
+                    <table className="w-full text-left text-xs min-w-[680px]">
+                      <thead className="bg-white/40 border-b border-white/60 text-neutral-500 font-normal">
+                        <tr>
+                          <th className="py-3.5 px-6">Date</th>
+                          <th className="py-3.5 px-4">Expense</th>
+                          <th className="py-3.5 px-4">Paid By</th>
+                          <th className="py-3.5 px-4">Vendor &amp; Method</th>
+                          <th className="py-3.5 px-6 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/50">
+                        {filteredExpensesHistory.map((exp) => (
+                          <tr key={`dist-exp-${exp.id}`} className="hover:bg-white/40 transition-colors">
+                            <td className="py-3.5 px-6 text-neutral-600 whitespace-nowrap">
+                              {formatDate(exp.date)}
+                            </td>
+                            <td className="py-3.5 px-4 font-medium text-neutral-900">
+                              {exp.expense_name}
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                                  exp.paid_by === "Aryan"
+                                    ? "bg-neutral-900 text-[#E0FE52] border-neutral-900"
+                                    : exp.paid_by === "Yug"
+                                    ? "bg-sky-50 text-sky-800 border-sky-200/80"
+                                    : "bg-white/80 text-neutral-800 border-black/10"
+                                }`}
+                              >
+                                {exp.paid_by}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-neutral-600 font-light">
+                              {exp.vendor ? `${exp.vendor} • ` : ""}
+                              {exp.payment_method}
+                            </td>
+                            <td className="py-3.5 px-6 text-right font-semibold text-rose-600 tabular-nums">
+                              {formatINR(exp.amount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </section>
       </div>
 
