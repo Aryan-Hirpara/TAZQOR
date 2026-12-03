@@ -12,9 +12,12 @@ import {
   parseOrderDocumentMetadata,
   parsePackagingChargeAndNotes,
   recalculateLinePriceForPackaging,
+  resolveEffectiveInvoiceDate,
+  resolveEffectivePaymentDate,
   resolveLinePackagingTotal,
   resolveLineStockSource,
   resolveLoadedLinePackaging,
+  resolveShiftedDueDate,
 } from "@/lib/orders/order-packaging";
 
 describe("order-level general packaging for Retailer and Reseller", () => {
@@ -270,5 +273,60 @@ describe("order-level general packaging for Retailer and Reseller", () => {
         isFromReadyMadeBatch: false,
       })
     ).toBe(48.8);
+  });
+
+  it("synchronizes order date across finalized invoice, due date, and same-day payment records", () => {
+    const encoded = formatDocumentNotes({
+      packagingCharge: 0,
+      stockSources: { "oi-1": "ready_made" },
+      linePackagingTotals: { "oi-1": 15 },
+      syncedInvoiceDate: "2026-12-01",
+      rawNotes: "Backdated delivery",
+    });
+    expect(encoded).toContain("[SyncedDate: 2026-12-01]");
+
+    const parsed = parseOrderDocumentMetadata(encoded);
+    expect(parsed.syncedInvoiceDate).toBe("2026-12-01");
+    expect(parsed.cleanNotes).toBe("Backdated delivery");
+    expect(parsePackagingChargeAndNotes(encoded).cleanNotes).toBe("Backdated delivery");
+
+    expect(
+      resolveEffectiveInvoiceDate({
+        invoice_date: "2026-12-03",
+        created_at: "2026-12-03T10:00:00Z",
+        orders: { notes: encoded },
+      })
+    ).toBe("2026-12-01");
+
+    expect(resolveShiftedDueDate("2026-12-18", "2026-12-03", "2026-12-01")).toBe("2026-12-16");
+
+    // Same-day settlement payment shifts along with synced invoice date; separate late payment stays unchanged
+    expect(
+      resolveEffectivePaymentDate({
+        payment_date: "2026-12-03",
+        payment_allocations: [
+          {
+            invoices: {
+              invoice_date: "2026-12-03",
+              orders: { notes: encoded },
+            },
+          },
+        ],
+      })
+    ).toBe("2026-12-01");
+
+    expect(
+      resolveEffectivePaymentDate({
+        payment_date: "2026-12-05",
+        payment_allocations: [
+          {
+            invoices: {
+              invoice_date: "2026-12-03",
+              orders: { notes: encoded },
+            },
+          },
+        ],
+      })
+    ).toBe("2026-12-05");
   });
 });

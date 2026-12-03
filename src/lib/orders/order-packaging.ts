@@ -1,5 +1,6 @@
 import type { CustomerCategory } from "@/lib/customers/customer-category";
 import { supportsGeneralPackaging } from "@/lib/products/variant-category";
+import { toIstYMD } from "@/lib/formatting/dates";
 import {
   type InvoiceCalculationResult,
   paiseToRupees,
@@ -16,6 +17,9 @@ const STOCK_SOURCE_NOTES_PREFIX_RE =
   /^\[StockSource:\s*(\{[^\n\r]*\})\](?:\r?\n([\s\S]*))?$/i;
 const LINE_PKG_NOTES_PREFIX_RE =
   /^\[LinePkg:\s*(\{[^\n\r]*\})\](?:\r?\n([\s\S]*))?$/i;
+const SYNCED_DATE_NOTES_PREFIX_RE =
+  /^\[SyncedDate:\s*(\d{4}-\d{2}-\d{2})\](?:\r?\n([\s\S]*))?$/i;
+const ISO_YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**
  * Computes the single general packaging charge for an order or invoice.
@@ -38,21 +42,24 @@ export function computeGeneralPackagingCharge(input: {
 }
 
 /**
- * Parses leading `[Packaging: ...]`, `[StockSource: ...]`, and `[LinePkg: ...]`
- * metadata headers from order/invoice notes while preserving clean user-facing text.
+ * Parses leading `[Packaging: ...]`, `[StockSource: ...]`, `[LinePkg: ...]`,
+ * and `[SyncedDate: ...]` metadata headers from order/invoice notes while
+ * preserving clean user-facing text.
  */
 export function parseOrderDocumentMetadata(rawNotes: string | null | undefined): {
   packagingCharge: number;
   stockSources: Record<string, StockDeductionSource>;
   linePackagingTotals: Record<string, number>;
+  syncedInvoiceDate: string | null;
   cleanNotes: string | undefined;
 } {
   let remaining = typeof rawNotes === "string" ? rawNotes.trim() : "";
   let packagingCharge = 0;
   const stockSources: Record<string, StockDeductionSource> = {};
   const linePackagingTotals: Record<string, number> = {};
+  let syncedInvoiceDate: string | null = null;
 
-  for (let i = 0; i < 8 && remaining; i++) {
+  for (let i = 0; i < 10 && remaining; i++) {
     const pkgMatch = remaining.match(PACKAGING_NOTES_PREFIX_RE);
     if (pkgMatch) {
       const charge = Number(pkgMatch[1]);
@@ -100,6 +107,13 @@ export function parseOrderDocumentMetadata(rawNotes: string | null | undefined):
       continue;
     }
 
+    const dateMatch = remaining.match(SYNCED_DATE_NOTES_PREFIX_RE);
+    if (dateMatch) {
+      syncedInvoiceDate = dateMatch[1];
+      remaining = (dateMatch[2] || "").trim();
+      continue;
+    }
+
     break;
   }
 
@@ -107,6 +121,7 @@ export function parseOrderDocumentMetadata(rawNotes: string | null | undefined):
     packagingCharge,
     stockSources,
     linePackagingTotals,
+    syncedInvoiceDate,
     cleanNotes: remaining || undefined,
   };
 }
@@ -202,13 +217,14 @@ export function parsePackagingChargeAndNotes(rawNotes: string | null | undefined
 }
 
 /**
- * Encodes optional general packaging charge, explicit per-line stock sources, and
- * per-line manual packaging totals in clean metadata headers.
+ * Encodes optional general packaging charge, explicit per-line stock sources,
+ * per-line manual packaging totals, and synchronized order/bill dates.
  */
 export function formatDocumentNotes(input: {
   packagingCharge?: number;
   stockSources?: Record<string, StockDeductionSource>;
   linePackagingTotals?: Record<string, number>;
+  syncedInvoiceDate?: string | null;
   rawNotes?: string | null | undefined;
 }): string | null {
   const { cleanNotes } = parseOrderDocumentMetadata(input.rawNotes);
@@ -245,6 +261,12 @@ export function formatDocumentNotes(input: {
     headers.push(`[LinePkg: ${JSON.stringify(sanitizedLinePkg)}]`);
   }
 
+  const rawSyncedDate =
+    typeof input.syncedInvoiceDate === "string" ? input.syncedInvoiceDate.trim() : "";
+  if (ISO_YMD_RE.test(rawSyncedDate)) {
+    headers.push(`[SyncedDate: ${rawSyncedDate}]`);
+  }
+
   if (headers.length === 0) {
     return cleanNotes || null;
   }
@@ -254,19 +276,110 @@ export function formatDocumentNotes(input: {
 
 /**
  * Encodes a positive general packaging charge as a clean header tag in notes
- * without losing user notes, existing stock-source metadata, or duplicating headers.
+ * without losing user notes, existing metadata, or duplicating headers.
  */
 export function formatNotesWithPackaging(
   packagingCharge: number,
   rawNotes: string | null | undefined
 ): string | null {
-  const { stockSources, linePackagingTotals, cleanNotes } = parseOrderDocumentMetadata(rawNotes);
+  const { stockSources, linePackagingTotals, syncedInvoiceDate, cleanNotes } =
+    parseOrderDocumentMetadata(rawNotes);
   return formatDocumentNotes({
     packagingCharge,
     stockSources,
     linePackagingTotals,
+    syncedInvoiceDate,
     rawNotes: cleanNotes,
   });
+}
+
+/**
+ * Resolves the effective YYYY-MM-DD calendar date for an invoice across
+ * Dashboard, Reports, Invoices, Bill PDF, and Customer Ledger.
+ * Honors an order's `[SyncedDate: YYYY-MM-DD]` when the order date was updated
+ * after billing so finalized bills stay aligned even before SQL date triggers run.
+ */
+export function resolveEffectiveInvoiceDate(input: {
+  invoice_date?: string | null;
+  created_at?: string | null;
+  notes?: string | null;
+  orders?: { notes?: string | null; created_at?: string | null } | null;
+}): string {
+  const orderSynced = parseOrderDocumentMetadata(input.orders?.notes).syncedInvoiceDate;
+  if (orderSynced && ISO_YMD_RE.test(orderSynced)) {
+    return orderSynced;
+  }
+  const ownSynced = parseOrderDocumentMetadata(input.notes).syncedInvoiceDate;
+  if (ownSynced && ISO_YMD_RE.test(ownSynced)) {
+    return ownSynced;
+  }
+  const rawInvDate = typeof input.invoice_date === "string" ? input.invoice_date.trim().slice(0, 10) : "";
+  if (ISO_YMD_RE.test(rawInvDate)) {
+    return rawInvDate;
+  }
+  return toIstYMD(input.created_at || new Date());
+}
+
+/**
+ * Shifts a YYYY-MM-DD due date by the calendar delta between the stored
+ * `invoice_date` and the resolved `effectiveInvoiceDate`.
+ */
+export function resolveShiftedDueDate(
+  rawDueDate: string | null | undefined,
+  rawInvoiceDate: string | null | undefined,
+  effectiveInvoiceDate: string
+): string | null {
+  const due = typeof rawDueDate === "string" ? rawDueDate.trim().slice(0, 10) : "";
+  if (!ISO_YMD_RE.test(due)) return null;
+
+  const inv = typeof rawInvoiceDate === "string" ? rawInvoiceDate.trim().slice(0, 10) : "";
+  if (!ISO_YMD_RE.test(inv) || !ISO_YMD_RE.test(effectiveInvoiceDate) || inv === effectiveInvoiceDate) {
+    return due;
+  }
+
+  const [sy, sm, sd] = inv.split("-").map(Number);
+  const [ey, em, ed] = effectiveInvoiceDate.split("-").map(Number);
+  const deltaMs = Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd);
+  const [dy, dm, dd] = due.split("-").map(Number);
+  const shifted = new Date(Date.UTC(dy, dm - 1, dd) + deltaMs);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Resolves a payment's effective YYYY-MM-DD date when its linked invoice was
+ * settled on the original `invoice_date` and later shifted via `[SyncedDate]`.
+ */
+export function resolveEffectivePaymentDate(input: {
+  payment_date?: string | null;
+  created_at?: string | null;
+  payment_allocations?: Array<{
+    invoices?: {
+      invoice_date?: string | null;
+      notes?: string | null;
+      orders?: { notes?: string | null } | null;
+    } | null;
+  }> | null;
+}): string {
+  const rawPay = typeof input.payment_date === "string" ? input.payment_date.trim().slice(0, 10) : "";
+  const basePay = ISO_YMD_RE.test(rawPay) ? rawPay : toIstYMD(input.created_at || new Date());
+
+  for (const alloc of input.payment_allocations || []) {
+    const inv = alloc?.invoices;
+    if (!inv) continue;
+    const rawInvDate =
+      typeof inv.invoice_date === "string" ? inv.invoice_date.trim().slice(0, 10) : "";
+    const synced =
+      parseOrderDocumentMetadata(inv.orders?.notes).syncedInvoiceDate ||
+      parseOrderDocumentMetadata(inv.notes).syncedInvoiceDate;
+    if (synced && ISO_YMD_RE.test(synced) && rawInvDate && basePay === rawInvDate) {
+      return synced;
+    }
+  }
+
+  return basePay;
 }
 
 /**

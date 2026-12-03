@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { formatINR } from "@/lib/formatting/currency";
-import { toLocalYMD } from "@/lib/formatting/dates";
+import { toIstYMD, toLocalYMD } from "@/lib/formatting/dates";
 import { MobileSalesAnalyzing } from "@/components/dashboard/MobileSalesAnalyzing";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -17,6 +17,10 @@ import {
   type ReportStockMovementRow,
   type TopProductLine,
 } from "@/lib/reports/report-metrics";
+import {
+  resolveEffectiveInvoiceDate,
+  resolveEffectivePaymentDate,
+} from "@/lib/orders/order-packaging";
 import type { RawExpenseDbRow } from "@/lib/expenses/expense-record";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
@@ -92,11 +96,10 @@ export default function ReportsPage() {
           supabase
             .from("invoices")
             .select(
-              "id, grand_total, status, invoice_date, created_at, customers(name, city), invoice_items(id, product_variant_id, description, quantity, line_total, product_variants(id, name, pack_size, sku, cost_price, products(id, name, image_url)), invoice_item_batches(quantity_allocated, cost_per_unit, batches(cost_per_unit)))"
+              "id, grand_total, status, invoice_date, created_at, notes, order_id, orders(created_at, notes), customers(name, city), invoice_items(id, product_variant_id, description, quantity, line_total, product_variants(id, name, pack_size, sku, cost_price, products(id, name, image_url)), invoice_item_batches(quantity_allocated, cost_per_unit, batches(cost_per_unit)))"
             )
             .eq("business_id", BUSINESS_ID)
-            .gte("invoice_date", startDate)
-            .lte("invoice_date", endDate)
+            .neq("status", "cancelled")
             .order("created_at", { ascending: false }),
           supabase
             .from("expenses")
@@ -106,10 +109,10 @@ export default function ReportsPage() {
             .lte("expense_date", endDate),
           supabase
             .from("payments")
-            .select("id, amount, payment_date")
-            .eq("business_id", BUSINESS_ID)
-            .gte("payment_date", startDate)
-            .lte("payment_date", endDate),
+            .select(
+              "id, amount, payment_date, created_at, payment_allocations(invoices(invoice_date, notes, orders(notes)))"
+            )
+            .eq("business_id", BUSINESS_ID),
           supabase
             .from("orders")
             .select("id, status, created_at")
@@ -119,23 +122,48 @@ export default function ReportsPage() {
           supabase
             .from("stock_movements")
             .select(
-              "product_variant_id, movement_type, quantity, reference_type, created_at, product_variants(id, name, pack_size, sku, products(name, image_url))"
+              "product_variant_id, movement_type, quantity, reference_type, reference_id, created_at, product_variants(id, name, pack_size, sku, products(name, image_url))"
             )
-            .eq("business_id", BUSINESS_ID)
-            .gte("created_at", startIso)
-            .lte("created_at", endIso),
+            .eq("business_id", BUSINESS_ID),
           supabase
             .from("product_variants")
             .select("id, name, pack_size, sku, cost_price, products(name, image_url)")
             .eq("business_id", BUSINESS_ID),
         ]);
 
+        const syncedDocDateById = new Map<string, string>();
+        const filteredInvoices = ((invData || []) as any[])
+          .map((inv) => {
+            const effInvDate = resolveEffectiveInvoiceDate(inv);
+            syncedDocDateById.set(inv.id, effInvDate);
+            if (inv.order_id && inv.orders?.notes) {
+              syncedDocDateById.set(inv.order_id, effInvDate);
+            }
+            return { ...inv, invoice_date: effInvDate };
+          })
+          .filter(
+            (inv) => inv.invoice_date >= startDate && inv.invoice_date <= endDate
+          );
+
+        const filteredPayments = ((payData || []) as any[]).filter((pay) => {
+          const effPayDate = resolveEffectivePaymentDate(pay);
+          return effPayDate >= startDate && effPayDate <= endDate;
+        });
+
+        const filteredMovements = ((movData || []) as any[]).filter((mv) => {
+          const syncedDocDate = mv.reference_id
+            ? syncedDocDateById.get(mv.reference_id)
+            : undefined;
+          const effMovDate = syncedDocDate || toIstYMD(mv.created_at);
+          return effMovDate >= startDate && effMovDate <= endDate;
+        });
+
         const computed = computeFinancialReportMetrics({
-          invoices: (invData || []) as unknown as ReportInvoiceRow[],
+          invoices: filteredInvoices as unknown as ReportInvoiceRow[],
           expenses: (expData || []) as unknown as RawExpenseDbRow[],
-          payments: (payData || []) as Array<{ amount?: number | string | null }>,
+          payments: filteredPayments as Array<{ amount?: number | string | null }>,
           orders: (ordData || []) as Array<{ status?: string | null }>,
-          stockMovements: (movData || []) as unknown as ReportStockMovementRow[],
+          stockMovements: filteredMovements as unknown as ReportStockMovementRow[],
           catalogVariants: (catVarData || []) as unknown as ReportCatalogVariantMeta[],
         });
 

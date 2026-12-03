@@ -3,7 +3,10 @@ import { DailyBarItem } from "@/components/charts/DailyPillBarChart";
 import { MonthBarData } from "@/components/dashboard/HeroMonthBars";
 import { parseExpenseRow, RawExpenseDbRow } from "@/lib/expenses/expense-record";
 import { isComboPackCategoryName, parseComboRecipe } from "@/lib/products/combo-pack";
-import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
+import {
+  computeOrderTotalWithPackaging,
+  resolveEffectiveInvoiceDate,
+} from "@/lib/orders/order-packaging";
 
 export type DashboardPeriod = "today" | "week" | "month" | "year";
 
@@ -73,6 +76,8 @@ export interface DashboardInvoiceRow {
   subtotal?: number | string | null;
   invoice_date?: string | null;
   created_at?: string | null;
+  notes?: string | null;
+  orders?: { notes?: string | null; created_at?: string | null } | null;
   status?: string | null;
   invoice_items?: DashboardInvoiceItemRow[] | null;
 }
@@ -373,7 +378,12 @@ export function computeDashboardMetrics(params: {
   const currentYear = now.getFullYear();
   const currentMonthIdx = now.getMonth();
 
-  const confirmedInvoices = params.invoices.filter((inv) => isConfirmedInvoiceStatus(inv.status));
+  const confirmedInvoices = params.invoices
+    .filter((inv) => isConfirmedInvoiceStatus(inv.status))
+    .map((inv) => ({
+      ...inv,
+      invoice_date: resolveEffectiveInvoiceDate(inv),
+    }));
 
   const monthlyCurrentYear = Array(12).fill(0);
   const monthlyPrevYear = Array(12).fill(0);

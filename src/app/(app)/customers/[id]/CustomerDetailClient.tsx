@@ -32,7 +32,11 @@ import {
   type CustomerCategory,
   getCustomerSecondaryLine,
 } from "@/lib/customers/customer-category";
-import { computeOrderTotalWithPackaging } from "@/lib/orders/order-packaging";
+import {
+  computeOrderTotalWithPackaging,
+  resolveEffectiveInvoiceDate,
+  resolveEffectivePaymentDate,
+} from "@/lib/orders/order-packaging";
 import { createClient } from "@/lib/supabase/client";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
@@ -143,7 +147,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
       ] = await Promise.all([
         supabase
           .from("invoices")
-          .select("id, invoice_number, invoice_date, grand_total, status, mode")
+          .select("id, invoice_number, invoice_date, created_at, notes, orders(created_at, notes), grand_total, status, mode")
           .eq("business_id", BUSINESS_ID)
           .eq("customer_id", data.id)
           .order("invoice_date", { ascending: false }),
@@ -160,7 +164,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
           .order("created_at", { ascending: false }),
         supabase
           .from("payments")
-          .select("id, payment_date, amount, method, reference")
+          .select("id, payment_date, created_at, amount, method, reference, payment_allocations(invoices(invoice_date, notes, orders(notes)))")
           .eq("business_id", BUSINESS_ID)
           .eq("customer_id", data.id)
           .order("payment_date", { ascending: false }),
@@ -192,7 +196,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
           return {
             id: inv.id,
             invoice_number: inv.invoice_number,
-            invoice_date: inv.invoice_date,
+            invoice_date: resolveEffectiveInvoiceDate(inv),
             grand_total: total,
             paid: out ? out.paid : 0,
             balance: inv.status === "cancelled" ? 0 : out ? out.outstanding : total,
@@ -220,7 +224,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
       setPayments(
         (payData || []).map((p: any) => ({
           id: p.id,
-          payment_date: p.payment_date,
+          payment_date: resolveEffectivePaymentDate(p),
           amount: Number(p.amount) || 0,
           method: p.method || "upi",
           reference: p.reference,

@@ -209,9 +209,13 @@ export async function PUT(
     ) as { id: string; invoice_number?: string; status: string } | undefined;
 
     const existingOrderDateYmd = toIstYMD(order.created_at);
+    const targetOrderDate =
+      rawOrderDate && /^\d{4}-\d{2}-\d{2}$/.test(rawOrderDate)
+        ? rawOrderDate
+        : existingOrderDateYmd;
     const customCreatedAt =
-      rawOrderDate && rawOrderDate !== existingOrderDateYmd
-        ? orderDateToCreatedAtIso(rawOrderDate)
+      targetOrderDate !== existingOrderDateYmd
+        ? orderDateToCreatedAtIso(targetOrderDate)
         : null;
 
     if (finalizedInv) {
@@ -245,6 +249,7 @@ export async function PUT(
         packagingCharge: existingMeta.packagingCharge,
         stockSources: existingMeta.stockSources,
         linePackagingTotals: existingMeta.linePackagingTotals,
+        syncedInvoiceDate: targetOrderDate,
         rawNotes,
       });
 
@@ -266,11 +271,43 @@ export async function PUT(
         return NextResponse.json({ success: false, error: updMetaErr.message }, { status: 400 });
       }
 
+      // Cascade date to linked finalized invoice, payments, and stock movements cleanly via RPC
+      const targetTs = orderDateToCreatedAtIso(targetOrderDate);
+      const { error: rpcSyncErr } = await auth.db.rpc(
+        "sync_order_document_dates" as any,
+        {
+          p_business_id: businessId,
+          p_order_id: orderId,
+          p_new_date: targetOrderDate,
+        }
+      );
+
+      if (rpcSyncErr && targetTs) {
+        // Fallback when 20240022 SQL migration hasn't been applied yet:
+        // update stock_movements created_at directly; [SyncedDate] in orders.notes
+        // synchronizes Dashboard, Reports, Invoices, Bill PDF, Customer Ledger, and Payments.
+        await Promise.all([
+          auth.db
+            .from("stock_movements")
+            .update({ created_at: targetTs })
+            .eq("reference_id", orderId)
+            .eq("business_id", businessId)
+            .like("reference_type", "order_delivery%"),
+          auth.db
+            .from("stock_movements")
+            .update({ created_at: targetTs })
+            .eq("reference_id", finalizedInv.id)
+            .eq("business_id", businessId)
+            .eq("movement_type", "sale_out"),
+        ]);
+      }
+
       return NextResponse.json({
         success: true,
         order_id: orderId,
         status: order.status,
         metadata_only: true,
+        synced_invoice_date: targetOrderDate,
       });
     }
 
@@ -362,10 +399,14 @@ export async function PUT(
     }
 
     const { stockSources, linePackagingTotals } = buildLineMetadataMaps(insertedItems, rawItems);
+    const shouldCarrySyncedDate = Boolean(draftInv || newStatus === "delivered");
     const updatedNotes = formatDocumentNotes({
       packagingCharge: 0,
       stockSources,
       linePackagingTotals,
+      syncedInvoiceDate: shouldCarrySyncedDate
+        ? targetOrderDate
+        : existingMeta.syncedInvoiceDate,
       rawNotes,
     });
     const parsedUpdatedMeta = parseOrderDocumentMetadata(updatedNotes);
@@ -376,6 +417,10 @@ export async function PUT(
         orderId,
         orderItems: insertedItems,
         movements: preAllocResult.movements,
+        createdAtIso:
+          targetOrderDate !== toIstYMD()
+            ? orderDateToCreatedAtIso(targetOrderDate)
+            : null,
       });
       if (movementRows.length > 0) {
         const { error: movErr } = await auth.db.from("stock_movements").insert(movementRows);
@@ -426,6 +471,8 @@ export async function PUT(
         linePackagingTotals: parsedUpdatedMeta.linePackagingTotals,
         cleanNotes: parsedUpdatedMeta.cleanNotes,
         existingDraftInvoiceId: draftInv?.id || null,
+        orderDate: targetOrderDate,
+        syncedInvoiceDate: targetOrderDate,
       });
     }
 
@@ -477,7 +524,7 @@ export async function PATCH(
     const { data: order, error: ordErr } = await auth.db
       .from("orders")
       .select(
-        "id, order_number, status, delivery_stock_deducted, customer_id, notes, order_items(id, product_variant_id, quantity, unit_price, discount_percent)"
+        "id, order_number, status, delivery_stock_deducted, customer_id, notes, created_at, order_items(id, product_variant_id, quantity, unit_price, discount_percent)"
       )
       .eq("id", orderId)
       .eq("business_id", businessId)
@@ -524,11 +571,15 @@ export async function PATCH(
           );
         }
 
+        const orderYmd = toIstYMD(order.created_at);
+        const orderCreatedIso =
+          orderYmd !== toIstYMD() ? orderDateToCreatedAtIso(orderYmd) : null;
         const movementRows = buildOrderDeliveryMovementRows({
           businessId,
           orderId,
           orderItems,
           movements: allocRes.movements,
+          createdAtIso: orderCreatedIso,
         });
 
         if (movementRows.length > 0) {
@@ -579,6 +630,8 @@ export async function PATCH(
             stockSources,
             linePackagingTotals,
             cleanNotes,
+            orderDate: orderYmd,
+            syncedInvoiceDate: orderYmd,
           });
         } else {
           linkedInvoice = { id: existingInv.id, invoice_number: "", status: "draft" };

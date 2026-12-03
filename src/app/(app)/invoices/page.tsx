@@ -20,6 +20,10 @@ import { createClient } from "@/lib/supabase/client";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { MarkPaidModal } from "@/components/invoices/MarkPaidModal";
+import {
+  resolveEffectiveInvoiceDate,
+  resolveShiftedDueDate,
+} from "@/lib/orders/order-packaging";
 
 export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
@@ -40,7 +44,7 @@ export default function InvoicesPage() {
       const [{ data, error }, { data: outData }] = await Promise.all([
         supabase
           .from("invoices")
-          .select("*, customers(name, shop_name)")
+          .select("*, customers(name, shop_name), orders(created_at, notes)")
           .order("created_at", { ascending: false }),
         supabase
           .from("v_invoice_outstanding")
@@ -60,14 +64,18 @@ export default function InvoicesPage() {
           const isFinalized = inv.status === "finalized";
           const isCancelled = inv.status === "cancelled";
 
+          const effectiveDate = resolveEffectiveInvoiceDate(inv);
+          const effectiveDueDate =
+            resolveShiftedDueDate(inv.due_date, inv.invoice_date, effectiveDate) || effectiveDate;
+
           return {
             id: inv.id,
             invoice_number: inv.invoice_number || "DRAFT",
             customer_name: custName,
             customer_id: inv.customer_id,
             mode: (inv.mode as InvoiceRecord["mode"]) || "gst",
-            invoice_date: inv.invoice_date || (inv.created_at || new Date().toISOString()).split("T")[0],
-            due_date: inv.due_date || inv.invoice_date || (inv.created_at || new Date().toISOString()).split("T")[0],
+            invoice_date: effectiveDate,
+            due_date: effectiveDueDate,
             grand_total: grandTotal,
             paid_amount: isFinalized && out ? Number(out.amount_paid) || 0 : 0,
             outstanding: isCancelled

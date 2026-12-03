@@ -12,6 +12,7 @@ import {
   formatDocumentNotes,
   resolveLinePackagingTotal,
   resolveLineStockSource,
+  resolveShiftedDueDate,
   type StockDeductionSource,
 } from "@/lib/orders/order-packaging";
 
@@ -257,8 +258,9 @@ export function buildOrderDeliveryMovementRows(params: {
     isComboComponent: boolean;
     sourceKind: "direct" | "sibling_pack" | "bulk_liquid" | "combo_component";
   }>;
+  createdAtIso?: string | null;
 }): Array<Record<string, unknown>> {
-  const { businessId, orderId, orderItems, movements } = params;
+  const { businessId, orderId, orderItems, movements, createdAtIso } = params;
   return movements.map((mv, i) => {
     const seqIdx = i + 1;
     const reason =
@@ -270,7 +272,7 @@ export function buildOrderDeliveryMovementRows(params: {
         ? "Order delivery — shared pack stock"
         : "Order delivery stock deduction";
     const realLineId = orderItems[mv.lineIndex]?.id || null;
-    return {
+    const row: Record<string, unknown> = {
       business_id: businessId,
       product_variant_id: mv.actualVariantId,
       batch_id: mv.batchId,
@@ -283,6 +285,10 @@ export function buildOrderDeliveryMovementRows(params: {
       reference_id: orderId,
       reference_line_id: realLineId,
     };
+    if (createdAtIso) {
+      row.created_at = createdAtIso;
+    }
+    return row;
   });
 }
 
@@ -303,6 +309,8 @@ export async function syncDraftInvoiceForOrder(params: {
   linePackagingTotals: Record<string, number>;
   cleanNotes: string | undefined;
   existingDraftInvoiceId?: string | null;
+  orderDate?: string | null;
+  syncedInvoiceDate?: string | null;
 }): Promise<{ id: string; invoice_number: string; status: string } | null> {
   const {
     db,
@@ -315,7 +323,14 @@ export async function syncDraftInvoiceForOrder(params: {
     linePackagingTotals,
     cleanNotes,
     existingDraftInvoiceId,
+    orderDate,
+    syncedInvoiceDate,
   } = params;
+  const validOrderDate =
+    typeof orderDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(orderDate.trim())
+      ? orderDate.trim()
+      : null;
+  const resolvedSyncedDate = syncedInvoiceDate ?? validOrderDate ?? null;
 
   const variantIds = Array.from(
     new Set(orderItems.map((it) => it.product_variant_id).filter(Boolean))
@@ -367,28 +382,48 @@ export async function syncDraftInvoiceForOrder(params: {
   let oldInvItemIds: string[] = [];
 
   if (targetInvoiceId) {
-    const { data: oldInvItems } = await db
-      .from("invoice_items")
-      .select("id")
-      .eq("invoice_id", targetInvoiceId);
+    const [{ data: existingInvRow }, { data: oldInvItems }] = await Promise.all([
+      db
+        .from("invoices")
+        .select("invoice_date, due_date")
+        .eq("id", targetInvoiceId)
+        .maybeSingle(),
+      db
+        .from("invoice_items")
+        .select("id")
+        .eq("invoice_id", targetInvoiceId),
+    ]);
     oldInvItemIds = ((oldInvItems || []) as Array<{ id: string }>).map((r) => r.id);
+
+    const invUpdatePayload: Record<string, unknown> = {
+      customer_id: customerId,
+      place_of_supply: custData?.state || bizSettings?.state || null,
+      subtotal: Number(subtotal.toFixed(2)),
+      discount_total: 0,
+      tax_total: 0,
+      round_off: 0,
+      grand_total: Number(grandTotal.toFixed(2)),
+      notes: formatDocumentNotes({
+        packagingCharge,
+        syncedInvoiceDate: resolvedSyncedDate,
+        rawNotes: cleanNotes,
+      }),
+      updated_at: new Date().toISOString(),
+    };
+    if (validOrderDate) {
+      invUpdatePayload.invoice_date = validOrderDate;
+      if (existingInvRow?.due_date) {
+        invUpdatePayload.due_date = resolveShiftedDueDate(
+          existingInvRow.due_date,
+          existingInvRow.invoice_date,
+          validOrderDate
+        );
+      }
+    }
 
     const { data: updInv, error: updInvErr } = await db
       .from("invoices")
-      .update({
-        customer_id: customerId,
-        place_of_supply: custData?.state || bizSettings?.state || null,
-        subtotal: Number(subtotal.toFixed(2)),
-        discount_total: 0,
-        tax_total: 0,
-        round_off: 0,
-        grand_total: Number(grandTotal.toFixed(2)),
-        notes: formatDocumentNotes({
-          packagingCharge,
-          rawNotes: cleanNotes,
-        }),
-        updated_at: new Date().toISOString(),
-      })
+      .update(invUpdatePayload)
       .eq("id", targetInvoiceId)
       .eq("business_id", businessId)
       .eq("status", "draft")
@@ -407,7 +442,7 @@ export async function syncDraftInvoiceForOrder(params: {
         order_id: orderId,
         mode: invoiceMode,
         place_of_supply: custData?.state || bizSettings?.state || null,
-        invoice_date: today,
+        invoice_date: validOrderDate || today,
         due_date: null,
         subtotal: Number(subtotal.toFixed(2)),
         discount_total: 0,
@@ -417,6 +452,7 @@ export async function syncDraftInvoiceForOrder(params: {
         status: "draft",
         notes: formatDocumentNotes({
           packagingCharge,
+          syncedInvoiceDate: resolvedSyncedDate,
           rawNotes: cleanNotes,
         }),
       })
@@ -500,6 +536,7 @@ export async function syncDraftInvoiceForOrder(params: {
           packagingCharge,
           stockSources: invStockSources,
           linePackagingTotals: invLinePkgTotals,
+          syncedInvoiceDate: resolvedSyncedDate,
           rawNotes: cleanNotes,
         }),
       })

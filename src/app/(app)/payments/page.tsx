@@ -19,6 +19,7 @@ import { TopHeader } from "@/components/layout/TopHeader";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { formatINR } from "@/lib/formatting/currency";
 import { formatDate } from "@/lib/formatting/dates";
+import { resolveEffectivePaymentDate } from "@/lib/orders/order-packaging";
 import { createClient } from "@/lib/supabase/client";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
@@ -52,7 +53,9 @@ export default function PaymentsPage() {
         const [{ data, error }, { data: balData }, { data: settingsData }] = await Promise.all([
           supabase
             .from("payments")
-            .select("*, customers(name, shop_name), payment_allocations(amount_allocated, invoices(invoice_number))")
+            .select(
+              "*, customers(name, shop_name), payment_allocations(amount_allocated, invoices(invoice_number, invoice_date, notes, orders(notes)))"
+            )
             .eq("business_id", BUSINESS_ID)
             .order("payment_date", { ascending: false }),
           supabase
@@ -90,7 +93,7 @@ export default function PaymentsPage() {
               id: p.id,
               customer_name: custName,
               amount: amt,
-              payment_date: p.payment_date || new Date().toISOString().split("T")[0],
+              payment_date: resolveEffectivePaymentDate(p),
               method: (p.method as PaymentRecord["method"]) || "upi",
               reference: p.reference || "—",
               allocated_to:

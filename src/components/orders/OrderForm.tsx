@@ -809,7 +809,7 @@ export function OrderForm({ orderId }: { orderId?: string }) {
                     Linked invoice {finalizedInvoiceNumber} is finalized.
                   </p>
                   <p className="font-light text-amber-800 mt-0.5">
-                    Order Date and Delivery Instructions can still be edited safely. Customer, line items, and fulfillment status are locked to protect posted ledger entries and batch stock.
+                    Updating Order Date or Delivery Instructions automatically syncs the linked bill, Dashboard, and Reports. Customer, line items, and fulfillment status are locked to protect posted ledger entries and batch stock.
                   </p>
                 </div>
               </div>

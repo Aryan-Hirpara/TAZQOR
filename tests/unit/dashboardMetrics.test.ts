@@ -284,5 +284,39 @@ describe("dashboard metrics & domain isolation", () => {
     expect(recent).toHaveLength(1);
     expect(recent[0].totalAmount).toBe(466);
   });
+
+  it("moves finalized invoice sales and profit cleanly across Dashboard Today window when linked order sets [SyncedDate]", () => {
+    const inv = {
+      id: "inv-synced",
+      grand_total: 1952,
+      invoice_date: "2026-12-03",
+      status: "finalized",
+      orders: {
+        created_at: "2026-12-01T12:00:00+05:30",
+        notes: "[SyncedDate: 2026-12-01]\nShifted order date",
+      },
+      invoice_items: [
+        { quantity: 10, product_variants: { cost_price: 100 } },
+      ],
+    };
+
+    const dec3State = computeDashboardMetrics({
+      invoices: [inv],
+      expenses: [],
+      period: "today",
+      now: new Date(2026, 11, 3, 10, 0, 0),
+    });
+    expect(dec3State.metrics.monthlySales).toBe(0);
+    expect(dec3State.metrics.grossProfit).toBe(0);
+
+    const dec1State = computeDashboardMetrics({
+      invoices: [inv],
+      expenses: [],
+      period: "today",
+      now: new Date(2026, 11, 1, 10, 0, 0),
+    });
+    expect(dec1State.metrics.monthlySales).toBe(1952);
+    expect(dec1State.metrics.grossProfit).toBe(952);
+  });
 });
 

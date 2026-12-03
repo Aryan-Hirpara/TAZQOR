@@ -37,7 +37,11 @@ import {
 } from "@/lib/invoices/bill-format";
 import { loadTransparentSignatureDataUrl } from "@/lib/invoices/signature-ink";
 import { generateInvoicePdf } from "@/lib/invoices/pdf-generator";
-import { parsePackagingChargeAndNotes } from "@/lib/orders/order-packaging";
+import {
+  parsePackagingChargeAndNotes,
+  resolveEffectiveInvoiceDate,
+  resolveShiftedDueDate,
+} from "@/lib/orders/order-packaging";
 
 type BillCopyMode = "digital" | "print";
 
@@ -116,7 +120,7 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
       const { data: invRow } = await supabase
         .from("invoices")
         .select(
-          "*, customers(*), orders(id, status, delivery_stock_deducted), invoice_items(*, product_variants(name, pack_size, sku, products(name)), invoice_item_batches(quantity_allocated, batches(batch_number)))"
+          "*, customers(*), orders(id, status, delivery_stock_deducted, created_at, notes), invoice_items(*, product_variants(name, pack_size, sku, products(name)), invoice_item_batches(quantity_allocated, batches(batch_number)))"
         )
         .eq("id", id)
         .maybeSingle();
@@ -226,6 +230,10 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
         invRow.orders?.status === "delivered"
       );
 
+      const effectiveDate = resolveEffectiveInvoiceDate(invRow);
+      const effectiveDueDate =
+        resolveShiftedDueDate(invRow.due_date, invRow.invoice_date, effectiveDate) || "—";
+
       setInvoice({
         id: invRow.id,
         business_id: invRow.business_id,
@@ -234,8 +242,8 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
         invoice_number: invRow.invoice_number || "DRAFT",
         mode: invRow.mode === "non_gst" ? "non_gst" : "gst",
         status: invRow.status || "draft",
-        date: invRow.invoice_date || (invRow.created_at || "").split("T")[0],
-        due_date: invRow.due_date || "—",
+        date: effectiveDate,
+        due_date: effectiveDueDate,
         place_of_supply: formatPlaceOfSupplyWithCode(
           invRow.place_of_supply || mergedCust.state || "—",
           bizSettings?.state_code

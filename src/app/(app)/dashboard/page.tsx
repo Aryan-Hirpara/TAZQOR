@@ -139,7 +139,7 @@ export default function DashboardPage() {
           supabase
             .from("invoices")
             .select(
-              "id, grand_total, subtotal, invoice_date, created_at, status, invoice_items(quantity, line_total, product_variants(cost_price), invoice_item_batches(quantity_allocated, cost_per_unit, batches(cost_per_unit)))"
+              "id, grand_total, subtotal, invoice_date, created_at, status, order_id, orders(notes, created_at), invoice_items(quantity, line_total, product_variants(cost_price), invoice_item_batches(quantity_allocated, cost_per_unit, batches(cost_per_unit)))"
             )
             .neq("status", "cancelled")
             .neq("status", "draft"),

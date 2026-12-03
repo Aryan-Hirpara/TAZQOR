@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { calculateInvoice, LineItemCalculationInput } from "@/lib/calculations/money";
 import { formatINR } from "@/lib/formatting/currency";
+import { toIstYMD } from "@/lib/formatting/dates";
 import { getCustomers, Customer, CustomerCategory } from "@/lib/services/customers";
 import { getProducts } from "@/lib/services/products";
 import { createClient } from "@/lib/supabase/client";
@@ -66,11 +67,12 @@ interface BillLineItem extends VariantOption {
   line_packaging_total: number | "";
 }
 
-function getDefaultDates() {
-  const today = new Date();
-  const due = new Date(today.getTime() + 15 * 86400000);
+function getDefaultDates(baseYmd?: string) {
+  const todayYmd = baseYmd && /^\d{4}-\d{2}-\d{2}$/.test(baseYmd) ? baseYmd : toIstYMD();
+  const [y, m, d] = todayYmd.split("-").map(Number);
+  const due = new Date(Date.UTC(y, m - 1, d) + 15 * 86400000);
   return {
-    today: today.toISOString().split("T")[0],
+    today: todayYmd,
     due: due.toISOString().split("T")[0],
   };
 }
@@ -195,13 +197,18 @@ function NewInvoiceForm() {
         if (initialOrderId) {
           const { data: ord } = await supabase
             .from("orders")
-            .select("id, order_number, customer_id, notes, order_items(*)")
+            .select("id, order_number, customer_id, notes, created_at, order_items(*)")
             .eq("id", initialOrderId)
             .maybeSingle();
 
           if (ord) {
             setCustomer(ord.customer_id);
             setSourceOrderId(ord.id);
+            if (ord.created_at) {
+              const ordDates = getDefaultDates(toIstYMD(ord.created_at));
+              setInvoiceDate(ordDates.today);
+              setDueDate(ordDates.due);
+            }
             const ordCustCat: CustomerCategory =
               custs.find((c) => c.id === ord.customer_id)?.type || "retailer";
             const { linePackagingTotals, stockSources } = parseOrderDocumentMetadata(ord.notes);
@@ -408,6 +415,11 @@ function NewInvoiceForm() {
     if (newLines.length === 0) {
       toast.error("Products from this order are no longer active in catalog.");
       return;
+    }
+    if (ord.created_at) {
+      const ordDates = getDefaultDates(toIstYMD(ord.created_at));
+      setInvoiceDate(ordDates.today);
+      setDueDate(ordDates.due);
     }
     setSourceOrderId(ord.id);
     setLines(newLines);
