@@ -20,7 +20,10 @@ SET paid_by = 'Business Bank'
 WHERE paid_by = 'Other'
   AND description ~ '\[Expense:[^\]\r\n]+\|\s*Paid by:\s*Business Bank\]';
 
--- 2. Expand payments.collected_by constraint + record_payment RPC
+-- 2. Ensure payments.collected_by column & constraint + record_payment RPC
+ALTER TABLE public.payments
+  ADD COLUMN IF NOT EXISTS collected_by TEXT;
+
 ALTER TABLE public.payments
   DROP CONSTRAINT IF EXISTS payments_collected_by_check;
 
@@ -28,10 +31,17 @@ ALTER TABLE public.payments
   ADD CONSTRAINT payments_collected_by_check
   CHECK (collected_by IS NULL OR collected_by IN ('Aryan', 'Yug', 'Business Bank', 'Other'));
 
+CREATE INDEX IF NOT EXISTS idx_payments_business_collected_by
+  ON public.payments (business_id, collected_by);
+
 UPDATE public.payments
-SET collected_by = 'Business Bank'
+SET collected_by = (regexp_match(notes, '\[Collected by:\s*(Aryan|Yug|Business Bank|Other)\]'))[1]
 WHERE collected_by IS NULL
-  AND notes ~ '\[Collected by:\s*Business Bank\]';
+  AND notes ~ '\[Collected by:\s*(Aryan|Yug|Business Bank|Other)\]';
+
+DROP FUNCTION IF EXISTS public.record_payment(
+  UUID, UUID, NUMERIC, DATE, payment_method, TEXT, TEXT, TEXT, JSONB
+);
 
 CREATE OR REPLACE FUNCTION public.record_payment(
   p_business_id UUID,
@@ -176,6 +186,10 @@ CREATE INDEX IF NOT EXISTS idx_fund_transfers_business_date
 
 ALTER TABLE public.fund_transfers ENABLE ROW LEVEL SECURITY;
 
+REVOKE ALL ON TABLE public.fund_transfers FROM anon, PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.fund_transfers TO authenticated;
+GRANT ALL ON TABLE public.fund_transfers TO service_role;
+
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -184,7 +198,8 @@ BEGIN
   ) THEN
     CREATE POLICY "fund_transfers_select"
       ON public.fund_transfers FOR SELECT
-      USING (business_id = current_business_id());
+      TO authenticated
+      USING (business_id = (SELECT public.current_business_id()));
   END IF;
 
   IF NOT EXISTS (
@@ -193,7 +208,8 @@ BEGIN
   ) THEN
     CREATE POLICY "fund_transfers_insert"
       ON public.fund_transfers FOR INSERT
-      WITH CHECK (business_id = current_business_id());
+      TO authenticated
+      WITH CHECK (business_id = (SELECT public.current_business_id()));
   END IF;
 
   IF NOT EXISTS (
@@ -202,8 +218,9 @@ BEGIN
   ) THEN
     CREATE POLICY "fund_transfers_update"
       ON public.fund_transfers FOR UPDATE
-      USING (business_id = current_business_id())
-      WITH CHECK (business_id = current_business_id());
+      TO authenticated
+      USING (business_id = (SELECT public.current_business_id()))
+      WITH CHECK (business_id = (SELECT public.current_business_id()));
   END IF;
 
   IF NOT EXISTS (
@@ -212,7 +229,8 @@ BEGIN
   ) THEN
     CREATE POLICY "fund_transfers_delete"
       ON public.fund_transfers FOR DELETE
-      USING (business_id = current_business_id());
+      TO authenticated
+      USING (business_id = (SELECT public.current_business_id()));
   END IF;
 END $$;
 
