@@ -7,7 +7,7 @@
 
 ## Manual Volumes
 
-To preserve complete, untruncated technical detail across every layer of the software, this manual is organized into six linked volumes inside `docs/system-manual/`:
+To preserve complete, untruncated technical detail across every layer of the software, this manual is organized into six linked volumes inside `system-manual/`:
 
 | Volume | Document | Scope Covered |
 | :--- | :--- | :--- |
