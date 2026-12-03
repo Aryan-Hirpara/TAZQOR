@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Edit2, FileText, Image as ImageIcon, Plus, Search, Trash2, X } from "lucide-react";
+import { Edit2, FileText, Image as ImageIcon, PieChart, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { StyledSelect } from "@/components/ui/StyledSelect";
@@ -145,12 +145,21 @@ export default function ExpensesPage() {
             </p>
           </div>
 
-          <div className="w-full sm:w-64 shrink-0">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            <Link
+              href="/distribution"
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-white/80 text-neutral-900 border border-black/10 text-xs font-medium hover:bg-black hover:text-white transition-all whitespace-nowrap"
+            >
+              <PieChart className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Distribution Page</span>
+            </Link>
+
             <StyledSelect
               id="expenses-month-filter"
               aria-label="Filter expenses by month"
               value={effectiveSelectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value)}
+              wrapperClassName="w-full sm:w-56 shrink-0"
               className="h-10 py-0 pl-4 text-xs bg-white/75 backdrop-blur-md border-white/80 text-neutral-800"
             >
               <option value="all">

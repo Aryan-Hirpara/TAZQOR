@@ -90,3 +90,58 @@ export function formatDateTime(date: Date | string | number | null | undefined):
   }).format(d);
 }
 
+const MONTH_KEY_RE = /^(\d{4})-(\d{2})$/;
+
+export interface MonthOption {
+  value: string;
+  label: string;
+  count: number;
+}
+
+/**
+ * Formats a YYYY-MM month key as a human-readable month label (e.g. "December 2026")
+ * using UTC calendar components so local timezones never shift the month boundary.
+ */
+export function formatMonthKeyLabel(monthKey: string): string {
+  if (!monthKey || monthKey === "all") return "All Time";
+  const match = monthKey.trim().match(MONTH_KEY_RE);
+  if (!match) return monthKey;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return monthKey;
+  }
+
+  return new Intl.DateTimeFormat("en-IN", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)));
+}
+
+/**
+ * Extracts distinct YYYY-MM month options sorted newest first from YYYY-MM-DD date strings.
+ */
+export function extractMonthOptionsFromDates(
+  dates: readonly (string | null | undefined)[]
+): MonthOption[] {
+  const countsByMonth = new Map<string, number>();
+
+  for (const rawDate of dates) {
+    const clean = (rawDate || "").trim();
+    const monthKey = clean.slice(0, 7);
+    if (!MONTH_KEY_RE.test(monthKey)) continue;
+    countsByMonth.set(monthKey, (countsByMonth.get(monthKey) || 0) + 1);
+  }
+
+  return Array.from(countsByMonth.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([value, count]) => ({
+      value,
+      label: formatMonthKeyLabel(value),
+      count,
+    }));
+}
+
+

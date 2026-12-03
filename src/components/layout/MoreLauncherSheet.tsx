@@ -29,6 +29,7 @@ import {
   FileText,
   Sparkles,
   Mail,
+  PieChart,
 } from "lucide-react";
 import { TazqorLogo } from "@/components/brand/TazqorLogo";
 import { cn } from "@/lib/utils";
@@ -104,6 +105,7 @@ export function MoreLauncherSheet({ isOpen, onClose, onOpenMessages }: MoreLaunc
     { title: "Orders", desc: "Dispatch & tracking", icon: ShoppingCart, href: "/orders" },
     { title: "Bills & Invoices", desc: "GST & cash invoices", icon: FileText, href: "/invoices" },
     { title: "Payments", desc: "Collections & ledger", icon: Wallet, href: "/payments" },
+    { title: "Distribution", desc: "Payment & expense split", icon: PieChart, href: "/distribution" },
     { title: "Stock & Batches", desc: "FEFO batches & inventory", icon: Boxes, href: "/inventory" },
     { title: "Products & Packs", desc: "Catalog & price tiers", icon: Layers, href: "/products" },
     { title: "Store Map", desc: "Customer GPS locations", icon: MapPin, href: "/map" },

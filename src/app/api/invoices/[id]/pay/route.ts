@@ -87,6 +87,7 @@ export async function POST(
       defaultDate: getTodayIsoDate(),
       maxAmount: currentOutstanding,
       requirePositiveWhenPresent: true,
+      requireCollector: true,
     });
 
     if (parsed.error || !parsed.payment) {

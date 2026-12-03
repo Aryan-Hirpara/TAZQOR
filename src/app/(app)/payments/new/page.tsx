@@ -8,8 +8,13 @@ import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { formatINR } from "@/lib/formatting/currency";
+import { toIstYMD } from "@/lib/formatting/dates";
 import { getCustomers, Customer } from "@/lib/services/customers";
 import { createClient } from "@/lib/supabase/client";
+import {
+  isValidPaymentCollector,
+  PAYMENT_COLLECTORS,
+} from "@/lib/payments/payment-collector";
 
 const BUSINESS_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -31,8 +36,9 @@ export default function NewPaymentPage() {
 
   const [customer, setCustomer] = useState("");
   const [amount, setAmount] = useState<number | "">("");
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [paymentDate, setPaymentDate] = useState(() => toIstYMD());
   const [method, setMethod] = useState<"upi" | "cash" | "bank_transfer" | "cheque">("upi");
+  const [collectedBy, setCollectedBy] = useState("");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [invoices, setInvoices] = useState<OpenInvoice[]>([]);
@@ -121,6 +127,10 @@ export default function NewPaymentPage() {
       toast.error("Please add or select a customer first");
       return;
     }
+    if (!isValidPaymentCollector(collectedBy)) {
+      toast.error("Please select who collected this payment (Aryan, Yug, or Other)");
+      return;
+    }
     if (numericAmount <= 0) {
       toast.error("Payment amount must be greater than zero");
       return;
@@ -132,7 +142,6 @@ export default function NewPaymentPage() {
 
     setSubmitting(true);
     try {
-      const supabase = createClient();
       const allocationsPayload = invoices
         .filter((inv) => Number(inv.allocatedAmount) > 0)
         .map((inv) => ({
@@ -140,21 +149,27 @@ export default function NewPaymentPage() {
           amount: Number(inv.allocatedAmount),
         }));
 
-      const { error: payErr } = await supabase.rpc("record_payment", {
-        p_business_id: BUSINESS_ID,
-        p_customer_id: customer,
-        p_amount: numericAmount,
-        p_payment_date: paymentDate || new Date().toISOString().split("T")[0],
-        p_method: method,
-        p_reference: reference.trim() || null,
-        p_notes: notes.trim() || null,
-        p_idempotency_key: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `pay-${Date.now()}`,
-        p_allocations: allocationsPayload,
+      const res = await fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_id: customer,
+          amount: numericAmount,
+          payment_date: paymentDate || toIstYMD(),
+          method,
+          collected_by: collectedBy,
+          reference: reference.trim() || null,
+          notes: notes.trim() || null,
+          idempotency_key: crypto.randomUUID(),
+          allocations: allocationsPayload,
+        }),
       });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        throw new Error(payload?.error || "Failed to record payment");
+      }
 
-      if (payErr) throw payErr;
-
-      toast.success(`Payment of ${formatINR(numericAmount)} recorded!`);
+      toast.success(`Payment of ${formatINR(numericAmount)} (${collectedBy}) recorded!`);
       router.push("/payments");
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to record payment");
@@ -265,6 +280,31 @@ export default function NewPaymentPage() {
                   <option value="cash">Cash Collection</option>
                   <option value="bank_transfer">Bank Transfer (NEFT / RTGS / IMPS)</option>
                   <option value="cheque">Cheque</option>
+                </StyledSelect>
+              </div>
+
+              <div className="min-w-0">
+                <label
+                  htmlFor="new-payment-collected-by"
+                  className="block text-xs font-normal text-neutral-700 mb-1.5"
+                >
+                  Payment Collected By *
+                </label>
+                <StyledSelect
+                  id="new-payment-collected-by"
+                  value={collectedBy}
+                  onChange={(e) => setCollectedBy(e.target.value)}
+                  required
+                  className="w-full h-11 pl-3.5 text-xs bg-white/70 backdrop-blur-md rounded-xl border border-white/80 font-medium text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+                >
+                  <option value="" disabled>
+                    Select who collected payment...
+                  </option>
+                  {PAYMENT_COLLECTORS.map((person) => (
+                    <option key={person} value={person}>
+                      {person}
+                    </option>
+                  ))}
                 </StyledSelect>
               </div>
 

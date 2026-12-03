@@ -1,16 +1,17 @@
 import { round2 } from "@/lib/calculations/money";
-import { toIstYMD } from "@/lib/formatting/dates";
+import {
+  extractMonthOptionsFromDates,
+  formatMonthKeyLabel,
+  type MonthOption,
+  toIstYMD,
+} from "@/lib/formatting/dates";
 import {
   EXPENSE_PAYERS,
   type ExpensePayer,
   type ExpenseRecord,
 } from "@/lib/expenses/expense-record";
 
-export interface ExpenseMonthOption {
-  value: string;
-  label: string;
-  count: number;
-}
+export type ExpenseMonthOption = MonthOption;
 
 export interface ExpensePayerDistributionItem {
   payer: ExpensePayer;
@@ -32,29 +33,7 @@ export interface ExpenseDistributionSummary {
   topPayer: ExpensePayerDistributionItem | null;
 }
 
-const MONTH_KEY_RE = /^(\d{4})-(\d{2})$/;
-
-/**
- * Formats a YYYY-MM month key as a human-readable month label (e.g. "December 2026")
- * using UTC calendar components so local timezones never shift the month boundary.
- */
-export function formatExpenseMonthLabel(monthKey: string): string {
-  if (!monthKey || monthKey === "all") return "All Time";
-  const match = monthKey.trim().match(MONTH_KEY_RE);
-  if (!match) return monthKey;
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
-    return monthKey;
-  }
-
-  return new Intl.DateTimeFormat("en-IN", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(year, month - 1, 1)));
-}
+export const formatExpenseMonthLabel = formatMonthKeyLabel;
 
 /**
  * Builds distinct YYYY-MM month options sorted newest first from recorded expenses.
@@ -62,22 +41,7 @@ export function formatExpenseMonthLabel(monthKey: string): string {
 export function getExpenseMonthOptions(
   expenses: readonly Pick<ExpenseRecord, "date">[]
 ): ExpenseMonthOption[] {
-  const countsByMonth = new Map<string, number>();
-
-  for (const exp of expenses) {
-    const rawDate = (exp.date || "").trim();
-    const monthKey = rawDate.slice(0, 7);
-    if (!MONTH_KEY_RE.test(monthKey)) continue;
-    countsByMonth.set(monthKey, (countsByMonth.get(monthKey) || 0) + 1);
-  }
-
-  return Array.from(countsByMonth.entries())
-    .sort((a, b) => b[0].localeCompare(a[0]))
-    .map(([value, count]) => ({
-      value,
-      label: formatExpenseMonthLabel(value),
-      count,
-    }));
+  return extractMonthOptionsFromDates(expenses.map((e) => e.date));
 }
 
 /**

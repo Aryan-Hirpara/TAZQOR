@@ -31,6 +31,7 @@ describe("parseInvoicePaymentInput", () => {
       reference: null,
       notes: null,
       idempotencyKey: null,
+      collectedBy: null,
     });
   });
 
@@ -43,8 +44,14 @@ describe("parseInvoicePaymentInput", () => {
         payment_date: "2026-11-10",
         reference: "UPI-998877",
         idempotency_key: "key-123",
+        collected_by: "Aryan",
       },
-      { defaultDate: "2026-11-12", maxAmount: 400, requirePositiveWhenPresent: true }
+      {
+        defaultDate: "2026-11-12",
+        maxAmount: 400,
+        requirePositiveWhenPresent: true,
+        requireCollector: true,
+      }
     );
     expect(res.error).toBeUndefined();
     expect(res.payment).toEqual({
@@ -54,7 +61,17 @@ describe("parseInvoicePaymentInput", () => {
       reference: "UPI-998877",
       notes: null,
       idempotencyKey: "key-123",
+      collectedBy: "Aryan",
     });
+  });
+
+  it("requires collected_by when requireCollector is true", () => {
+    const missing = parseInvoicePaymentInput(
+      { amount: 150, method: "cash" },
+      { defaultDate: "2026-11-12", maxAmount: 400, requireCollector: true }
+    );
+    expect(missing.payment).toBeNull();
+    expect(missing.error).toContain("collected");
   });
 
   it("rejects amounts exceeding invoice balance or zero when positive is required", () => {

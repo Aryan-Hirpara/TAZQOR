@@ -1,4 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  formatPaymentNotesWithCollector,
+  isMissingCollectedByColumnError,
+  normalizePaymentCollector,
+  type PaymentCollector,
+} from "@/lib/payments/payment-collector";
 
 export type PaymentMethod = "cash" | "upi" | "bank_transfer" | "cheque" | "other";
 
@@ -20,6 +26,7 @@ export interface ParsedInvoicePayment {
   reference: string | null;
   notes: string | null;
   idempotencyKey: string | null;
+  collectedBy: PaymentCollector | null;
 }
 
 const VALID_METHODS = new Set<string>(PAYMENT_METHOD_OPTIONS.map((o) => o.value));
@@ -55,6 +62,7 @@ export function parseInvoicePaymentInput(
     defaultDate: string;
     maxAmount: number;
     requirePositiveWhenPresent?: boolean;
+    requireCollector?: boolean;
   }
 ): { payment: ParsedInvoicePayment | null; error?: string } {
   if (raw == null) {
@@ -101,6 +109,20 @@ export function parseInvoicePaymentInput(
     };
   }
 
+  const collectedBy = normalizePaymentCollector(input.collected_by);
+  if (options.requireCollector && amount > 0 && !collectedBy) {
+    return {
+      payment: null,
+      error: "Please select who collected the payment (Aryan, Yug, or Other).",
+    };
+  }
+  if (input.collected_by !== undefined && input.collected_by !== null && input.collected_by !== "" && !collectedBy) {
+    return {
+      payment: null,
+      error: "Payment collector must be Aryan, Yug, or Other.",
+    };
+  }
+
   const paymentDate = isValidIsoDate(input.payment_date)
     ? input.payment_date.trim()
     : options.defaultDate;
@@ -128,8 +150,53 @@ export function parseInvoicePaymentInput(
       reference,
       notes,
       idempotencyKey,
+      collectedBy,
     },
   };
+}
+
+/**
+ * Updates `collected_by` natively on a payment row and cleans `[Collected by: ...]` fallback
+ * text when the `collected_by` column exists; falls back cleanly to `[Collected by: ...]` notes
+ * if the remote Supabase schema does not yet have `collected_by`.
+ */
+export async function persistPaymentCollectorOnRow(params: {
+  db: SupabaseClient;
+  businessId: string;
+  paymentId: string;
+  collectedBy: PaymentCollector;
+  notes?: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { db, businessId, paymentId, collectedBy, notes } = params;
+
+  const updateRes = await db
+    .from("payments")
+    .update({
+      collected_by: collectedBy,
+      ...(notes !== undefined ? { notes: notes ? notes.trim() || null : null } : {}),
+    })
+    .eq("id", paymentId)
+    .eq("business_id", businessId);
+
+  if (!updateRes.error) {
+    return { ok: true };
+  }
+
+  if (isMissingCollectedByColumnError(updateRes.error)) {
+    const fallbackNotes = formatPaymentNotesWithCollector(collectedBy, notes);
+    const fallbackRes = await db
+      .from("payments")
+      .update({ notes: fallbackNotes })
+      .eq("id", paymentId)
+      .eq("business_id", businessId);
+
+    if (fallbackRes.error) {
+      return { ok: false, error: fallbackRes.error.message };
+    }
+    return { ok: true };
+  }
+
+  return { ok: false, error: updateRes.error.message };
 }
 
 export interface SettleInvoiceResult {
@@ -158,6 +225,10 @@ export async function settleInvoiceWithPayment(params: {
     return { ok: true, paymentId: null, amount: 0, alreadyPaid: true };
   }
 
+  const notesForRpc = payment.collectedBy
+    ? formatPaymentNotesWithCollector(payment.collectedBy, payment.notes)
+    : payment.notes ?? undefined;
+
   const { data: rpcRes, error: rpcErr } = await db.rpc("record_payment", {
     p_business_id: businessId,
     p_customer_id: customerId,
@@ -165,7 +236,7 @@ export async function settleInvoiceWithPayment(params: {
     p_payment_date: payment.paymentDate,
     p_method: payment.method,
     p_reference: payment.reference ?? undefined,
-    p_notes: payment.notes ?? undefined,
+    p_notes: notesForRpc,
     p_idempotency_key: payment.idempotencyKey ?? undefined,
     p_allocations: [{ invoice_id: invoiceId, amount: payment.amount }],
   });
@@ -183,10 +254,19 @@ export async function settleInvoiceWithPayment(params: {
       ? String((rpcRes as { payment_id?: unknown }).payment_id ?? "") || null
       : null;
 
+  if (paymentId && payment.collectedBy) {
+    await persistPaymentCollectorOnRow({
+      db,
+      businessId,
+      paymentId,
+      collectedBy: payment.collectedBy,
+      notes: payment.notes ?? null,
+    });
+  }
+
   return {
     ok: true,
     paymentId,
     amount: payment.amount,
   };
 }
-

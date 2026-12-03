@@ -100,6 +100,7 @@ export async function POST(
             : getTodayIsoDate(),
         maxAmount: Number(invoice.grand_total) || 0,
         requirePositiveWhenPresent: false,
+        requireCollector: true,
       });
       if (parsedPaymentEarly.error) {
         return NextResponse.json(
@@ -345,6 +346,7 @@ export async function POST(
           : getTodayIsoDate(),
       maxAmount: Number(invoice.grand_total) || 0,
       requirePositiveWhenPresent: false,
+      requireCollector: true,
     });
     if (parsedPayment.error) {
       return NextResponse.json(

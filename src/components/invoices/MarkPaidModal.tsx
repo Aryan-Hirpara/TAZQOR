@@ -4,11 +4,16 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { formatINR } from "@/lib/formatting/currency";
+import { StyledSelect } from "@/components/ui/StyledSelect";
 import {
   getTodayIsoDate,
   PAYMENT_METHOD_OPTIONS,
   PaymentMethod,
 } from "@/lib/invoices/payment-settlement";
+import {
+  isValidPaymentCollector,
+  PAYMENT_COLLECTORS,
+} from "@/lib/payments/payment-collector";
 
 export interface MarkPaidTargetInvoice {
   id: string;
@@ -32,9 +37,11 @@ export function MarkPaidModal({
   onSuccess,
 }: MarkPaidModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const collectedByRef = useRef<HTMLSelectElement>(null);
   const titleId = useId();
 
   const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [collectedBy, setCollectedBy] = useState<string>("");
   const [amount, setAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(getTodayIsoDate);
   const [reference, setReference] = useState("");
@@ -47,6 +54,7 @@ export function MarkPaidModal({
 
     if (open && invoice) {
       setMethod("cash");
+      setCollectedBy("");
       setAmount(invoice.outstanding.toFixed(2));
       setPaymentDate(getTodayIsoDate());
       setReference("");
@@ -64,6 +72,12 @@ export function MarkPaidModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invoice || submitting) return;
+
+    if (!isValidPaymentCollector(collectedBy)) {
+      setError("Please select who collected this payment (Aryan, Yug, or Other).");
+      collectedByRef.current?.focus();
+      return;
+    }
 
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
@@ -92,6 +106,7 @@ export function MarkPaidModal({
         body: JSON.stringify({
           amount: numericAmount,
           method,
+          collected_by: collectedBy,
           payment_date: paymentDate || getTodayIsoDate(),
           reference: reference.trim() || null,
           idempotency_key: idempKey,
@@ -204,6 +219,36 @@ export function MarkPaidModal({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="mark-paid-collected-by"
+              className="block text-xs font-medium text-neutral-700"
+            >
+              Payment Collected By <span aria-hidden="true">*</span>
+            </label>
+            <StyledSelect
+              ref={collectedByRef}
+              id="mark-paid-collected-by"
+              name="collected_by"
+              value={collectedBy}
+              onChange={(e) => {
+                setCollectedBy(e.target.value);
+                if (error) setError(null);
+              }}
+              required
+              className="h-10 py-0 text-xs bg-white border-neutral-200 text-neutral-900 focus-visible:ring-[#D7FF00]"
+            >
+              <option value="" disabled>
+                Select who collected payment...
+              </option>
+              {PAYMENT_COLLECTORS.map((person) => (
+                <option key={person} value={person}>
+                  {person}
+                </option>
+              ))}
+            </StyledSelect>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

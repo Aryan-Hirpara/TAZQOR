@@ -12,6 +12,9 @@ import {
   Ban,
   Package,
   Pencil,
+  Wallet,
+  CheckCircle2,
+  Edit2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -20,6 +23,13 @@ import { formatDate } from "@/lib/formatting/dates";
 import { createClient } from "@/lib/supabase/client";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { MarkPaidModal, type MarkPaidTargetInvoice } from "@/components/invoices/MarkPaidModal";
+import {
+  PaymentCollectorModal,
+  type EditablePaymentTarget,
+} from "@/components/payments/PaymentCollectorModal";
+import { computePaymentDistributionSummary } from "@/lib/payments/payment-collector";
+import type { NormalizedPaymentRow } from "@/app/api/payments/route";
 import {
   CUSTOMER_CATEGORY_META,
   getCustomerSecondaryLine,
@@ -45,11 +55,15 @@ export default function OrderDetailClient({ id }: { id: string }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [order, setOrder] = useState<any>(null);
+  const [orderPayments, setOrderPayments] = useState<NormalizedPaymentRow[]>([]);
+  const [linkedOutstanding, setLinkedOutstanding] = useState<number>(0);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const [confirmKind, setConfirmKind] = useState<"delete" | "cancel" | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [markPaidInvoice, setMarkPaidInvoice] = useState<MarkPaidTargetInvoice | null>(null);
+  const [editingPayment, setEditingPayment] = useState<EditablePaymentTarget | null>(null);
 
   const loadOrder = useCallback(async () => {
     setLoading(true);
@@ -64,20 +78,47 @@ export default function OrderDetailClient({ id }: { id: string }) {
         .maybeSingle();
 
       if (!error && data) {
-        const { data: linkedInv } = await supabase
-          .from("invoices")
-          .select("id, invoice_number, status")
-          .eq("order_id", data.id)
-          .neq("status", "cancelled")
-          .maybeSingle();
+        const [{ data: linkedInv }, payRes] = await Promise.all([
+          supabase
+            .from("invoices")
+            .select("id, invoice_number, status, grand_total")
+            .eq("order_id", data.id)
+            .neq("status", "cancelled")
+            .maybeSingle(),
+          fetch(`/api/payments?orderId=${encodeURIComponent(data.id)}`, {
+            cache: "no-store",
+          }).catch(() => null),
+        ]);
+
+        let outBalance = Number(linkedInv?.grand_total) || 0;
+        if (linkedInv?.id && linkedInv.status === "finalized") {
+          const { data: outRow } = await supabase
+            .from("v_invoice_outstanding")
+            .select("outstanding")
+            .eq("invoice_id", linkedInv.id)
+            .maybeSingle();
+          if (outRow) {
+            outBalance = Number(outRow.outstanding) || 0;
+          }
+        }
+        setLinkedOutstanding(outBalance);
+
+        if (payRes && payRes.ok) {
+          const payJson = await payRes.json().catch(() => null);
+          setOrderPayments(Array.isArray(payJson?.payments) ? payJson.payments : []);
+        } else {
+          setOrderPayments([]);
+        }
 
         setOrder({ ...data, linkedInvoice: linkedInv || null });
       } else {
         setOrder(null);
+        setOrderPayments([]);
       }
     } catch (err) {
       console.warn("Could not load order details:", err);
       setOrder(null);
+      setOrderPayments([]);
     } finally {
       setLoading(false);
     }
@@ -364,6 +405,159 @@ export default function OrderDetailClient({ id }: { id: string }) {
           </div>
         )}
 
+        {/* Payment Collections for This Order */}
+        {(() => {
+          const paySummary = computePaymentDistributionSummary(orderPayments, "all");
+          const canCollectDirect =
+            order.linkedInvoice?.status === "finalized" && linkedOutstanding > 0;
+
+          return (
+            <div className="bg-white/60 backdrop-blur-xl rounded-[28px] p-5 sm:p-6 border border-white/75 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/50">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Wallet className="w-4 h-4 text-neutral-700 shrink-0" aria-hidden="true" />
+                  <div>
+                    <h2 className="text-sm font-medium text-neutral-900">
+                      Payment Collections for This Order
+                    </h2>
+                    <p className="text-[11px] font-light text-neutral-500">
+                      Track how much was collected by Aryan, Yug, or Other on {order.order_number}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {canCollectDirect && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMarkPaidInvoice({
+                          id: order.linkedInvoice.id,
+                          invoice_number: order.linkedInvoice.invoice_number || "Bill",
+                          customer_name: cust.shop_name || cust.name || "Customer",
+                          grand_total: Number(order.linkedInvoice.grand_total) || totalAmount,
+                          outstanding: linkedOutstanding,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-black text-white text-xs font-medium hover:bg-neutral-800 transition-all cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#D7FF00]" aria-hidden="true" />
+                      <span>Record Payment ({formatINR(linkedOutstanding)} due)</span>
+                    </button>
+                  )}
+                  <Link
+                    href="/distribution"
+                    className="inline-flex items-center gap-1 px-3.5 h-9 rounded-full bg-white/80 text-neutral-800 border border-black/10 text-xs font-medium hover:bg-white transition-all"
+                  >
+                    <span>All Distribution</span>
+                  </Link>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-2xl bg-white/75 border border-white/90 p-3">
+                  <span className="text-[11px] font-light text-neutral-500 block">
+                    Total Collected
+                  </span>
+                  <span className="text-base font-semibold text-neutral-900 mt-0.5 block">
+                    {formatINR(paySummary.scopedTotal)}
+                  </span>
+                </div>
+                <div className="rounded-2xl bg-neutral-900 text-white p-3">
+                  <span className="text-[11px] font-light text-neutral-300 block">
+                    Aryan Collected
+                  </span>
+                  <span className="text-base font-semibold text-[#E0FE52] mt-0.5 block">
+                    {formatINR(paySummary.collectorTotals.Aryan)}
+                  </span>
+                </div>
+                <div className="rounded-2xl bg-sky-50/90 border border-sky-200/70 p-3">
+                  <span className="text-[11px] font-light text-sky-700 block">
+                    Yug Collected
+                  </span>
+                  <span className="text-base font-semibold text-sky-900 mt-0.5 block">
+                    {formatINR(paySummary.collectorTotals.Yug)}
+                  </span>
+                </div>
+                <div className="rounded-2xl bg-white/75 border border-white/90 p-3">
+                  <span className="text-[11px] font-light text-neutral-500 block">
+                    Other / Unassigned
+                  </span>
+                  <span className="text-base font-semibold text-neutral-900 mt-0.5 block">
+                    {formatINR(
+                      paySummary.collectorTotals.Other + paySummary.collectorTotals.Unassigned
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {orderPayments.length === 0 ? (
+                <p className="text-xs text-neutral-500 font-light">
+                  {order.linkedInvoice
+                    ? order.linkedInvoice.status === "finalized"
+                      ? "No payments collected on this order yet."
+                      : "Finalize the draft bill to record payment collections."
+                    : "Convert this order to a finalized bill to start recording payment collections."}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {orderPayments.map((pay) => (
+                    <div
+                      key={pay.id}
+                      className="rounded-2xl bg-white/75 border border-white/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-neutral-900">
+                            {formatINR(pay.amount)}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                              pay.collected_by === "Aryan"
+                                ? "bg-neutral-900 text-[#E0FE52] border-neutral-900"
+                                : pay.collected_by === "Yug"
+                                ? "bg-sky-50 text-sky-800 border-sky-200"
+                                : pay.collected_by === "Other"
+                                ? "bg-neutral-100 text-neutral-800 border-black/10"
+                                : "bg-amber-50 text-amber-800 border-amber-200"
+                            }`}
+                          >
+                            {pay.collected_by === "Unassigned"
+                              ? "Unassigned (Old)"
+                              : `Collected by ${pay.collected_by}`}
+                          </span>
+                          <span className="text-neutral-500 capitalize">
+                            {pay.method.replace("_", " ")} • {formatDate(pay.payment_date)}
+                          </span>
+                        </div>
+                        {(pay.allocated_to || pay.reference !== "—") && (
+                          <p className="text-[11px] font-light text-neutral-500 truncate">
+                            {pay.allocated_to}
+                            {pay.reference && pay.reference !== "—" ? ` • Ref: ${pay.reference}` : ""}
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditingPayment(pay)}
+                        className="inline-flex items-center gap-1 px-3 h-8 rounded-full bg-white border border-black/10 text-[11px] font-medium text-neutral-800 hover:bg-black hover:text-white transition-all cursor-pointer shrink-0"
+                      >
+                        <Edit2 className="w-3 h-3" aria-hidden="true" />
+                        <span>
+                          {pay.collected_by === "Unassigned"
+                            ? "Assign Collector"
+                            : "Edit / Split"}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Line Items Table */}
         <div className="bg-white/60 backdrop-blur-xl rounded-[28px] border border-white/75 table-wrapper">
           <div className="p-5 border-b border-white/60 flex items-center gap-2">
@@ -489,6 +683,20 @@ export default function OrderDetailClient({ id }: { id: string }) {
         error={confirmError}
         onConfirm={handleConfirm}
         onClose={() => !confirmLoading && setConfirmKind(null)}
+      />
+
+      <MarkPaidModal
+        open={Boolean(markPaidInvoice)}
+        invoice={markPaidInvoice}
+        onClose={() => setMarkPaidInvoice(null)}
+        onSuccess={loadOrder}
+      />
+
+      <PaymentCollectorModal
+        open={Boolean(editingPayment)}
+        payment={editingPayment}
+        onClose={() => setEditingPayment(null)}
+        onSuccess={loadOrder}
       />
     </div>
   );

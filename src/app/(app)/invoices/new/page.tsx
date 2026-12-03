@@ -26,6 +26,10 @@ import {
   PAYMENT_METHOD_OPTIONS,
   PaymentMethod,
 } from "@/lib/invoices/payment-settlement";
+import {
+  isValidPaymentCollector,
+  PAYMENT_COLLECTORS,
+} from "@/lib/payments/payment-collector";
 import { CUSTOMER_CATEGORY_META } from "@/lib/customers/customer-category";
 import {
   type CategoryVariantLike,
@@ -113,6 +117,7 @@ function NewInvoiceForm() {
   const [notes, setNotes] = useState("");
   const [paymentStatus, setPaymentStatus] = useState<"unpaid" | "paid">("unpaid");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [paymentCollectedBy, setPaymentCollectedBy] = useState<string>("");
   const [paymentAmountOverride, setPaymentAmountOverride] = useState<string | null>(null);
   const [paymentReference, setPaymentReference] = useState("");
   const [lines, setLines] = useState<BillLineItem[]>([]);
@@ -677,6 +682,15 @@ function NewInvoiceForm() {
         toast.error("Configure a 15-character GSTIN and confirm GST eligibility in Settings before finalizing a GST Tax Invoice.");
         return;
       }
+      if (
+        paymentStatus === "paid" &&
+        invoiceTotals.grandTotal > 0 &&
+        !isValidPaymentCollector(paymentCollectedBy)
+      ) {
+        toast.error("Please select who collected this payment (Aryan, Yug, or Other).");
+        document.getElementById("new-bill-collected-by")?.focus();
+        return;
+      }
       if (!sourceOrderId) {
         for (const l of lines) {
           const matchVar = variants.find((v) => v.variant_id === l.variant_id) || l;
@@ -823,6 +837,7 @@ function NewInvoiceForm() {
         | {
           status: "paid";
           method: PaymentMethod;
+          collected_by: string;
           amount: number;
           payment_date: string;
           reference: string | null;
@@ -850,6 +865,7 @@ function NewInvoiceForm() {
         paymentPayload = {
           status: "paid",
           method: paymentMethod,
+          collected_by: paymentCollectedBy,
           amount: Math.round(parsedAmt * 100) / 100,
           payment_date: invoiceDate,
           reference: paymentReference.trim() || null,
@@ -1378,6 +1394,31 @@ function NewInvoiceForm() {
                               </button>
                             ))}
                           </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="new-bill-collected-by"
+                            className="block text-[11px] font-medium text-neutral-600"
+                          >
+                            Payment Collected By <span aria-hidden="true">*</span>
+                          </label>
+                          <StyledSelect
+                            id="new-bill-collected-by"
+                            value={paymentCollectedBy}
+                            onChange={(e) => setPaymentCollectedBy(e.target.value)}
+                            required
+                            className="h-9 py-0 pl-3 text-xs bg-white rounded-xl border-neutral-200 text-neutral-900 font-medium focus:ring-[#D7FF00]"
+                          >
+                            <option value="" disabled>
+                              Select who collected payment...
+                            </option>
+                            {PAYMENT_COLLECTORS.map((person) => (
+                              <option key={person} value={person}>
+                                {person}
+                              </option>
+                            ))}
+                          </StyledSelect>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
