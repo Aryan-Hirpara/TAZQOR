@@ -1,23 +1,65 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
 import { deleteOrderAndRecoverStock } from "@/lib/supabase/document-cleanup";
+import { orderDateToCreatedAtIso, toIstYMD } from "@/lib/formatting/dates";
+import { round2 } from "@/lib/calculations/money";
 import {
-  expandComboStockDeductions,
-  parseComboRecipe,
-} from "@/lib/products/combo-pack";
-import {
-  allocateOrderDeliveryStock,
-  attachStockSourcePreferences,
-  buildAllocationMetaMaps,
-  type AllocationDbVariantRow,
-} from "@/lib/orders/order-stock-allocation";
+  allocateStockForOrderItems,
+  buildOrderDeliveryMovementRows,
+  syncDraftInvoiceForOrder,
+  type RecoverableStockMovementRow,
+  type SyncOrderItemRow,
+} from "@/lib/orders/order-server-sync";
 import {
   formatDocumentNotes,
   parseOrderDocumentMetadata,
-  resolveLinePackagingTotal,
-  resolveLineStockSource,
   type StockDeductionSource,
 } from "@/lib/orders/order-packaging";
+
+const VALID_STATUSES = [
+  "draft",
+  "confirmed",
+  "processing",
+  "dispatched",
+  "delivered",
+  "cancelled",
+] as const;
+
+interface OrderEditLineInput {
+  product_variant_id: string;
+  quantity: number;
+  unit_price: number;
+  discount_percent?: number;
+  stock_source?: StockDeductionSource;
+  line_packaging_total?: number;
+}
+
+function buildLineMetadataMaps(
+  insertedItems: Array<{ id: string; product_variant_id: string }>,
+  rawItems: OrderEditLineInput[]
+): {
+  stockSources: Record<string, StockDeductionSource>;
+  linePackagingTotals: Record<string, number>;
+} {
+  const stockSources: Record<string, StockDeductionSource> = {};
+  const linePackagingTotals: Record<string, number> = {};
+
+  insertedItems.forEach((row, idx) => {
+    const src = rawItems[idx]?.stock_source;
+    if (src === "ready_made" || src === "bulk") {
+      stockSources[row.id] = src;
+      stockSources[`#${idx}:${row.product_variant_id}`] = src;
+    }
+    const linePkg = Number(rawItems[idx]?.line_packaging_total);
+    if (Number.isFinite(linePkg) && linePkg > 0) {
+      const rounded = round2(linePkg);
+      linePackagingTotals[row.id] = rounded;
+      linePackagingTotals[`#${idx}:${row.product_variant_id}`] = rounded;
+    }
+  });
+
+  return { stockSources, linePackagingTotals };
+}
 
 // ============================================================
 // DELETE — permanently delete order + recover stock
@@ -67,6 +109,341 @@ export async function DELETE(
 }
 
 // ============================================================
+// PUT — full order edit (customer, date, status, notes, items, prices, packaging)
+// ============================================================
+export async function PUT(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await getAuthenticatedRouteDb();
+    if (!auth.ok) {
+      return NextResponse.json(
+        { success: false, error: auth.error },
+        { status: auth.status }
+      );
+    }
+
+    const { id: orderId } = await context.params;
+    const businessId = auth.session.businessId;
+    const body = await request.json().catch(() => ({}));
+
+    const customerId =
+      typeof body?.customer_id === "string" ? body.customer_id.trim() : "";
+    const newStatus =
+      typeof body?.status === "string" ? body.status.trim() : "";
+    const rawOrderDate =
+      typeof body?.order_date === "string" ? body.order_date.trim() : "";
+    const rawNotes =
+      typeof body?.notes === "string" && body.notes.trim()
+        ? body.notes.trim()
+        : null;
+    const rawItems: OrderEditLineInput[] = Array.isArray(body?.items)
+      ? body.items
+      : [];
+
+    if (!customerId) {
+      return NextResponse.json(
+        { success: false, error: "Customer is required." },
+        { status: 400 }
+      );
+    }
+    if (!newStatus || !VALID_STATUSES.includes(newStatus as (typeof VALID_STATUSES)[number])) {
+      return NextResponse.json(
+        { success: false, error: `Invalid order status: "${newStatus}".` },
+        { status: 400 }
+      );
+    }
+    if (
+      rawItems.length === 0 ||
+      rawItems.some(
+        (it) =>
+          !it?.product_variant_id ||
+          !(Number(it.quantity) > 0) ||
+          Number(it.unit_price) < 0
+      )
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Order requires at least one item with positive quantity and non-negative price.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const [{ data: order, error: ordErr }, { data: linkedInvoices }] = await Promise.all([
+      auth.db
+        .from("orders")
+        .select(
+          "id, order_number, status, delivery_stock_deducted, customer_id, notes, created_at, order_items(id, product_variant_id, quantity, unit_price, discount_percent)"
+        )
+        .eq("id", orderId)
+        .eq("business_id", businessId)
+        .maybeSingle(),
+      auth.db
+        .from("invoices")
+        .select("id, invoice_number, status")
+        .eq("order_id", orderId)
+        .eq("business_id", businessId)
+        .neq("status", "cancelled"),
+    ]);
+
+    if (ordErr) {
+      return NextResponse.json({ success: false, error: ordErr.message }, { status: 400 });
+    }
+    if (!order) {
+      return NextResponse.json({ success: false, error: "Order not found." }, { status: 404 });
+    }
+
+    const existingItems = ((order.order_items || []) as SyncOrderItemRow[]).filter((it) =>
+      Boolean(it.product_variant_id)
+    );
+    const existingMeta = parseOrderDocumentMetadata((order as any).notes);
+
+    const finalizedInv = (linkedInvoices || []).find(
+      (inv: { status?: string }) => inv.status === "finalized"
+    ) as { id: string; invoice_number?: string; status: string } | undefined;
+    const draftInv = (linkedInvoices || []).find(
+      (inv: { status?: string }) => inv.status === "draft"
+    ) as { id: string; invoice_number?: string; status: string } | undefined;
+
+    const existingOrderDateYmd = toIstYMD(order.created_at);
+    const customCreatedAt =
+      rawOrderDate && rawOrderDate !== existingOrderDateYmd
+        ? orderDateToCreatedAtIso(rawOrderDate)
+        : null;
+
+    if (finalizedInv) {
+      const sameCustomer = customerId === order.customer_id;
+      const sameStatus = newStatus === order.status;
+      const sameItems =
+        rawItems.length === existingItems.length &&
+        rawItems.every((it, idx) => {
+          const ex = existingItems[idx];
+          return (
+            ex &&
+            it.product_variant_id === ex.product_variant_id &&
+            Number(it.quantity) === Number(ex.quantity) &&
+            round2(Number(it.unit_price) || 0) === round2(Number(ex.unit_price) || 0)
+          );
+        });
+
+      if (!sameCustomer || !sameStatus || !sameItems) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Cannot edit customer, items, prices, or status after invoice ${
+              finalizedInv.invoice_number || ""
+            } is finalized. Date and delivery instructions can still be updated.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const updatedNotes = formatDocumentNotes({
+        packagingCharge: existingMeta.packagingCharge,
+        stockSources: existingMeta.stockSources,
+        linePackagingTotals: existingMeta.linePackagingTotals,
+        rawNotes,
+      });
+
+      const metaUpdatePayload: Record<string, unknown> = {
+        notes: updatedNotes,
+        updated_at: new Date().toISOString(),
+      };
+      if (customCreatedAt) {
+        metaUpdatePayload.created_at = customCreatedAt;
+      }
+
+      const { error: updMetaErr } = await auth.db
+        .from("orders")
+        .update(metaUpdatePayload)
+        .eq("id", orderId)
+        .eq("business_id", businessId);
+
+      if (updMetaErr) {
+        return NextResponse.json({ success: false, error: updMetaErr.message }, { status: 400 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        order_id: orderId,
+        status: order.status,
+        metadata_only: true,
+      });
+    }
+
+    // Check prior delivery movements so delivered orders can be re-allocated atomically
+    let priorMovements: RecoverableStockMovementRow[] = [];
+    if (order.delivery_stock_deducted) {
+      const { data: prevMoves } = await auth.db
+        .from("stock_movements")
+        .select("batch_id, quantity")
+        .eq("reference_id", orderId)
+        .eq("business_id", businessId)
+        .like("reference_type", "order_delivery%");
+      priorMovements = (prevMoves || []) as RecoverableStockMovementRow[];
+    }
+
+    let preAllocResult: Awaited<ReturnType<typeof allocateStockForOrderItems>> | null = null;
+    if (newStatus === "delivered") {
+      const syntheticItems: SyncOrderItemRow[] = rawItems.map((it, idx) => ({
+        id: `tmp-${idx}`,
+        product_variant_id: String(it.product_variant_id),
+        quantity: Number(it.quantity),
+        unit_price: Number(it.unit_price) || 0,
+        discount_percent: Number(it.discount_percent) || 0,
+      }));
+      const syntheticStockSources: Record<string, StockDeductionSource> = {};
+      rawItems.forEach((it, idx) => {
+        if (it.stock_source === "ready_made" || it.stock_source === "bulk") {
+          syntheticStockSources[`tmp-${idx}`] = it.stock_source;
+          syntheticStockSources[`#${idx}:${it.product_variant_id}`] = it.stock_source;
+        }
+      });
+
+      preAllocResult = await allocateStockForOrderItems({
+        db: auth.db,
+        businessId,
+        orderId,
+        orderItems: syntheticItems,
+        stockSources: syntheticStockSources,
+        extraRecoverableMovements: priorMovements,
+      });
+
+      if (!preAllocResult.ok) {
+        return NextResponse.json(
+          { success: false, error: preAllocResult.error },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Insert new order items first, then clean up old item IDs so failed inserts never lose data
+    const newItemRows = rawItems.map((it) => ({
+      business_id: businessId,
+      order_id: orderId,
+      product_variant_id: String(it.product_variant_id),
+      quantity: Number(it.quantity),
+      unit_price: Number(it.unit_price) || 0,
+      discount_percent: Number(it.discount_percent) || 0,
+    }));
+
+    const { data: insertedItemsData, error: insItemsErr } = await auth.db
+      .from("order_items")
+      .insert(newItemRows)
+      .select("id, product_variant_id, quantity, unit_price, discount_percent");
+
+    if (insItemsErr || !insertedItemsData) {
+      return NextResponse.json(
+        { success: false, error: insItemsErr?.message || "Failed to update order items." },
+        { status: 400 }
+      );
+    }
+
+    const insertedItems = insertedItemsData as SyncOrderItemRow[];
+    const oldItemIds = existingItems.map((it) => it.id);
+    if (oldItemIds.length > 0) {
+      await auth.db
+        .from("order_items")
+        .delete()
+        .in("id", oldItemIds)
+        .eq("business_id", businessId);
+    }
+
+    if (order.delivery_stock_deducted) {
+      await auth.db
+        .from("stock_movements")
+        .delete()
+        .eq("reference_id", orderId)
+        .eq("business_id", businessId)
+        .like("reference_type", "order_delivery%");
+    }
+
+    const { stockSources, linePackagingTotals } = buildLineMetadataMaps(insertedItems, rawItems);
+    const updatedNotes = formatDocumentNotes({
+      packagingCharge: 0,
+      stockSources,
+      linePackagingTotals,
+      rawNotes,
+    });
+    const parsedUpdatedMeta = parseOrderDocumentMetadata(updatedNotes);
+
+    if (newStatus === "delivered" && preAllocResult?.ok && preAllocResult.movements.length > 0) {
+      const movementRows = buildOrderDeliveryMovementRows({
+        businessId,
+        orderId,
+        orderItems: insertedItems,
+        movements: preAllocResult.movements,
+      });
+      if (movementRows.length > 0) {
+        const { error: movErr } = await auth.db.from("stock_movements").insert(movementRows);
+        if (movErr) {
+          return NextResponse.json({ success: false, error: movErr.message }, { status: 400 });
+        }
+      }
+    }
+
+    const orderUpdatePayload: Record<string, unknown> = {
+      customer_id: customerId,
+      status: newStatus,
+      notes: updatedNotes,
+      delivery_stock_deducted: newStatus === "delivered" && insertedItems.length > 0,
+      updated_at: new Date().toISOString(),
+    };
+    if (customCreatedAt) {
+      orderUpdatePayload.created_at = customCreatedAt;
+    }
+
+    const { error: updOrderErr } = await auth.db
+      .from("orders")
+      .update(orderUpdatePayload)
+      .eq("id", orderId)
+      .eq("business_id", businessId);
+
+    if (updOrderErr) {
+      return NextResponse.json({ success: false, error: updOrderErr.message }, { status: 400 });
+    }
+
+    let linkedInvoice: { id: string; invoice_number: string; status: string } | null = null;
+    if (newStatus === "cancelled" && draftInv) {
+      await auth.db
+        .from("invoices")
+        .update({ status: "cancelled", updated_at: new Date().toISOString() })
+        .eq("id", draftInv.id)
+        .eq("business_id", businessId);
+    } else if (draftInv || newStatus === "delivered") {
+      linkedInvoice = await syncDraftInvoiceForOrder({
+        db: auth.db,
+        businessId,
+        orderId,
+        customerId,
+        orderItems: insertedItems,
+        variantsMeta: preAllocResult?.ok ? preAllocResult.variantsMeta : undefined,
+        packagingCharge: parsedUpdatedMeta.packagingCharge,
+        stockSources: parsedUpdatedMeta.stockSources,
+        linePackagingTotals: parsedUpdatedMeta.linePackagingTotals,
+        cleanNotes: parsedUpdatedMeta.cleanNotes,
+        existingDraftInvoiceId: draftInv?.id || null,
+      });
+    }
+
+    return NextResponse.json({
+      success: true,
+      order_id: orderId,
+      status: newStatus,
+      linked_invoice: linkedInvoice,
+    });
+  } catch (err: any) {
+    return NextResponse.json(
+      { success: false, error: err?.message || "Failed to update order" },
+      { status: 500 }
+    );
+  }
+}
+
+// ============================================================
 // PATCH — update order status (handles delivery + cancellation)
 // - delivered:  FEFO stock deduction + auto-create draft invoice
 // - cancelled:  revert stock movements + cancel draft invoice
@@ -90,18 +467,18 @@ export async function PATCH(
     const body = await request.json().catch(() => ({}));
     const newStatus: string = typeof body?.status === "string" ? body.status.trim() : "";
 
-    const VALID_STATUSES = ["draft", "confirmed", "processing", "dispatched", "delivered", "cancelled"];
-    if (!newStatus || !VALID_STATUSES.includes(newStatus)) {
+    if (!newStatus || !VALID_STATUSES.includes(newStatus as (typeof VALID_STATUSES)[number])) {
       return NextResponse.json(
         { success: false, error: `Invalid status: "${newStatus}".` },
         { status: 400 }
       );
     }
 
-    // Fetch order with its items
     const { data: order, error: ordErr } = await auth.db
       .from("orders")
-      .select("id, order_number, status, delivery_stock_deducted, customer_id, notes, order_items(id, product_variant_id, quantity, unit_price, discount_percent)")
+      .select(
+        "id, order_number, status, delivery_stock_deducted, customer_id, notes, order_items(id, product_variant_id, quantity, unit_price, discount_percent)"
+      )
       .eq("id", orderId)
       .eq("business_id", businessId)
       .maybeSingle();
@@ -121,143 +498,23 @@ export async function PATCH(
       cleanNotes,
     } = parseOrderDocumentMetadata((order as any).notes);
 
-    // No-op guard
     if (previousStatus === newStatus) {
       return NextResponse.json({ success: true, status: newStatus, order_id: orderId });
     }
 
     // ── DELIVERED: deduct stock + create draft invoice ──────────────────
     if (newStatus === "delivered" && !order.delivery_stock_deducted) {
-      const orderItems: Array<{ id: string; product_variant_id: string; quantity: number; unit_price: number; discount_percent: number }> =
-        (order.order_items || []).filter((it: any) => it.product_variant_id);
+      const orderItems: SyncOrderItemRow[] = (order.order_items || []).filter(
+        (it: any) => Boolean(it.product_variant_id)
+      );
 
       if (orderItems.length > 0) {
-        const variantIds = Array.from(new Set(orderItems.map((it) => it.product_variant_id)));
-
-        // Resolve combo recipes + variant metadata for invoice snapshot
-        const [{ data: variantsMeta }, comboTableRes] = await Promise.all([
-          auth.db
-            .from("product_variants")
-            .select("id, product_id, sku, pack_size, name, products(id, name, image_url)")
-            .in("id", variantIds),
-          auth.db
-            .from("combo_pack_items" as any)
-            .select("combo_variant_id, component_variant_id, quantity")
-            .eq("business_id", businessId)
-            .in("combo_variant_id", variantIds),
-        ]);
-
-        const recipeByVariantId = new Map<string, Array<{ variant_id: string; quantity: number }>>();
-        if (!comboTableRes.error && Array.isArray(comboTableRes.data)) {
-          for (const row of comboTableRes.data as any[]) {
-            if (!row?.combo_variant_id || !row?.component_variant_id) continue;
-            const list = recipeByVariantId.get(row.combo_variant_id) || [];
-            list.push({ variant_id: row.component_variant_id, quantity: Number(row.quantity) || 1 });
-            recipeByVariantId.set(row.combo_variant_id, list);
-          }
-        }
-        for (const vm of (variantsMeta || []) as any[]) {
-          if (recipeByVariantId.has(vm.id)) continue;
-          const parsed = parseComboRecipe(vm.products?.image_url);
-          if (parsed && parsed.length > 0) recipeByVariantId.set(vm.id, parsed);
-        }
-
-        // Build deductions (handle combo expansions + explicit line stock-source selection)
-        const baseDeductions = expandComboStockDeductions(
-          orderItems.map((it) => ({
-            itemId: it.id,
-            variantId: it.product_variant_id,
-            quantity: Number(it.quantity),
-          })),
-          recipeByVariantId
-        );
-        const deductions = attachStockSourcePreferences(
-          baseDeductions,
+        const allocRes = await allocateStockForOrderItems({
+          db: auth.db,
+          businessId,
+          orderId,
           orderItems,
-          stockSources
-        );
-
-        const targetVariantIds = Array.from(new Set(deductions.map((d) => d.targetVariantId)));
-
-        // Fetch metadata for target variants & sibling variants on the same product (for shared packs / bulk liquid)
-        const { data: targetVarRows } = await auth.db
-          .from("product_variants")
-          .select("id, product_id, sku, name, pack_size, products(name, image_url)")
-          .in("id", targetVariantIds);
-
-        const productIds = Array.from(
-          new Set(((targetVarRows || []) as any[]).map((r) => r.product_id).filter(Boolean))
-        );
-
-        const { data: siblingVarRows } =
-          productIds.length > 0
-            ? await auth.db
-                .from("product_variants")
-                .select("id, product_id, sku, name, pack_size, products(name, image_url)")
-                .eq("business_id", businessId)
-                .in("product_id", productIds)
-            : { data: targetVarRows || [] };
-
-        const { variantMetaById, variantsByProductId } = buildAllocationMetaMaps(
-          (siblingVarRows || []) as AllocationDbVariantRow[],
-          recipeByVariantId
-        );
-
-        const poolVariantIds = Array.from(
-          new Set([...targetVariantIds, ...Array.from(variantMetaById.keys())])
-        );
-
-        // Fetch stock on hand + batches across target & sibling/bulk variants
-        const [{ data: sohRows, error: sohErr }, { data: batchRows, error: batchErr }] = await Promise.all([
-          auth.db
-            .from("v_stock_on_hand")
-            .select("batch_id, product_variant_id, quantity_on_hand")
-            .eq("business_id", businessId)
-            .in("product_variant_id", poolVariantIds),
-          auth.db
-            .from("batches")
-            .select("id, product_variant_id, cost_per_unit, expiry_date, created_at")
-            .eq("business_id", businessId)
-            .in("product_variant_id", poolVariantIds)
-            .order("expiry_date", { ascending: true, nullsFirst: false })
-            .order("created_at", { ascending: true }),
-        ]);
-
-        if (sohErr || batchErr) {
-          return NextResponse.json(
-            { success: false, error: sohErr?.message || batchErr?.message || "Could not read inventory." },
-            { status: 400 }
-          );
-        }
-
-        const sohByBatch = new Map<string, number>();
-        for (const s of (sohRows || []) as any[]) {
-          const qty = Number(s.quantity_on_hand) || 0;
-          if (s.batch_id) sohByBatch.set(s.batch_id, qty);
-        }
-
-        // Build FEFO batch pool per variant
-        const batchesByVariant = new Map<
-          string,
-          Array<{ batch_id: string; product_variant_id: string; remaining: number }>
-        >();
-        for (const b of (batchRows || []) as any[]) {
-          const avail = sohByBatch.get(b.id) || 0;
-          if (avail <= 0) continue;
-          const arr = batchesByVariant.get(b.product_variant_id) || [];
-          arr.push({
-            batch_id: b.id,
-            product_variant_id: b.product_variant_id,
-            remaining: avail,
-          });
-          batchesByVariant.set(b.product_variant_id, arr);
-        }
-
-        const allocRes = allocateOrderDeliveryStock({
-          deductions,
-          variantMetaById,
-          variantsByProductId,
-          batchesByVariant,
+          stockSources,
         });
 
         if (!allocRes.ok) {
@@ -267,32 +524,13 @@ export async function PATCH(
           );
         }
 
-        const movementRows: Array<Record<string, unknown>> = allocRes.movements.map((mv, i) => {
-          const seqIdx = i + 1;
-          const reason =
-            mv.sourceKind === "combo_component"
-              ? "Order delivery — combo component"
-              : mv.sourceKind === "bulk_liquid"
-              ? "Order delivery — drawn from bulk liquid"
-              : mv.sourceKind === "sibling_pack"
-              ? "Order delivery — shared pack stock"
-              : "Order delivery stock deduction";
-          return {
-            business_id: businessId,
-            product_variant_id: mv.actualVariantId,
-            batch_id: mv.batchId,
-            movement_type: "sale_out",
-            quantity: mv.quantity,
-            reason,
-            reference_type: mv.isComboComponent
-              ? `order_delivery_combo:${mv.actualVariantId}:${seqIdx}`
-              : `order_delivery:${seqIdx}`,
-            reference_id: orderId,
-            reference_line_id: mv.invoiceItemId,
-          };
+        const movementRows = buildOrderDeliveryMovementRows({
+          businessId,
+          orderId,
+          orderItems,
+          movements: allocRes.movements,
         });
 
-        // Insert stock movements
         if (movementRows.length > 0) {
           const { error: movErr } = await auth.db.from("stock_movements").insert(movementRows);
           if (movErr) {
@@ -300,23 +538,26 @@ export async function PATCH(
           }
         }
 
-        // Mark delivery_stock_deducted = true + set status
         const { error: updOrdErr } = await auth.db
           .from("orders")
-          .update({ status: "delivered", delivery_stock_deducted: true, updated_at: new Date().toISOString() })
+          .update({
+            status: "delivered",
+            delivery_stock_deducted: true,
+            updated_at: new Date().toISOString(),
+          })
           .eq("id", orderId)
           .eq("business_id", businessId);
 
         if (updOrdErr) {
-          // Rollback all delivery movements for this order (reference_type has sequence suffixes)
-          await auth.db.from("stock_movements").delete()
+          await auth.db
+            .from("stock_movements")
+            .delete()
             .eq("reference_id", orderId)
             .eq("business_id", businessId)
             .like("reference_type", "order_delivery%");
           return NextResponse.json({ success: false, error: updOrdErr.message }, { status: 400 });
         }
 
-        // Auto-create draft invoice for the delivered order (if none exists)
         const { data: existingInv } = await auth.db
           .from("invoices")
           .select("id")
@@ -326,153 +567,23 @@ export async function PATCH(
           .maybeSingle();
 
         let linkedInvoice: { id: string; invoice_number: string; status: string } | null = null;
-
         if (!existingInv) {
-          // Fetch business settings to determine mode
-          const { data: bizSettings } = await auth.db
-            .from("business_settings")
-            .select("gst_enabled, gst_confirmed, gstin, state")
-            .eq("business_id", businessId)
-            .maybeSingle();
-
-          const isGstReady = Boolean(
-            bizSettings?.gst_enabled &&
-            bizSettings?.gst_confirmed &&
-            bizSettings?.gstin &&
-            String(bizSettings.gstin).trim().length === 15
-          );
-          const invoiceMode = isGstReady ? "gst" : "non_gst";
-
-          // Calculate totals from order items + order-level general packaging
-          const lineSubtotals = orderItems.map((it) => {
-            const lineBase = Number(it.quantity) * Number(it.unit_price);
-            const afterDiscount = lineBase * (1 - (Number(it.discount_percent) || 0) / 100);
-            return {
-              line_subtotal: Number(afterDiscount.toFixed(2)),
-              line_total: Number(afterDiscount.toFixed(2)),
-            };
+          linkedInvoice = await syncDraftInvoiceForOrder({
+            db: auth.db,
+            businessId,
+            orderId,
+            customerId: order.customer_id,
+            orderItems,
+            variantsMeta: allocRes.variantsMeta,
+            packagingCharge,
+            stockSources,
+            linePackagingTotals,
+            cleanNotes,
           });
-          const itemsSubtotal = lineSubtotals.reduce((s, l) => s + l.line_subtotal, 0);
-          const subtotal = itemsSubtotal + packagingCharge;
-          const grandTotal = subtotal;
-          const today = new Date().toISOString().split("T")[0];
-
-          // Get customer's state for place of supply
-          const { data: custData } = await auth.db
-            .from("customers")
-            .select("state")
-            .eq("id", order.customer_id)
-            .maybeSingle();
-
-          const { data: invRow, error: invErr } = await auth.db
-            .from("invoices")
-            .insert({
-              business_id: businessId,
-              customer_id: order.customer_id,
-              order_id: orderId,
-              mode: invoiceMode,
-              place_of_supply: custData?.state || bizSettings?.state || null,
-              invoice_date: today,
-              due_date: null,
-              subtotal: Number(subtotal.toFixed(2)),
-              discount_total: 0,
-              tax_total: 0,
-              round_off: 0,
-              grand_total: Number(grandTotal.toFixed(2)),
-              status: "draft",
-              notes: formatDocumentNotes({
-                packagingCharge,
-                rawNotes: cleanNotes,
-              }),
-            })
-            .select("id, invoice_number, status")
-            .single();
-
-          if (!invErr && invRow) {
-            const variantMetaMap = new Map<string, { name: string; sku: string }>();
-            for (const vm of (variantsMeta || []) as any[]) {
-              const pName = vm.products?.name || "Product";
-              const size = vm.pack_size || vm.name || "";
-              const fullName = size ? `${pName} (${size})` : pName;
-              variantMetaMap.set(vm.id, { name: fullName, sku: vm.sku || "—" });
-            }
-
-            // Insert invoice items
-            const invoiceItemRows = orderItems.map((it, idx) => ({
-              business_id: businessId,
-              invoice_id: invRow.id,
-              product_variant_id: it.product_variant_id,
-              description: variantMetaMap.get(it.product_variant_id)?.name || null,
-              sku_snapshot: variantMetaMap.get(it.product_variant_id)?.sku || null,
-              quantity: Number(it.quantity),
-              unit_price: Number(it.unit_price),
-              discount_percent: Number(it.discount_percent) || 0,
-              tax_rate: 0,
-              cgst_rate: 0,
-              sgst_rate: 0,
-              igst_rate: 0,
-              line_subtotal: lineSubtotals[idx].line_subtotal,
-              line_tax: 0,
-              line_total: lineSubtotals[idx].line_total,
-            }));
-            const { data: insertedInvItems } = await auth.db
-              .from("invoice_items")
-              .insert(invoiceItemRows)
-              .select("id, product_variant_id");
-
-            const invStockSources: Record<string, StockDeductionSource> = {};
-            const invLinePkgTotals: Record<string, number> = {};
-            (insertedInvItems || []).forEach(
-              (invIt: { id: string; product_variant_id: string }, idx: number) => {
-                const srcOrderItem = orderItems[idx];
-                if (!srcOrderItem) return;
-                const resolvedSrc = resolveLineStockSource(
-                  stockSources,
-                  srcOrderItem.id,
-                  idx,
-                  srcOrderItem.product_variant_id
-                );
-                if (resolvedSrc === "ready_made" || resolvedSrc === "bulk") {
-                  invStockSources[invIt.id] = resolvedSrc;
-                  invStockSources[`#${idx}:${invIt.product_variant_id}`] = resolvedSrc;
-                }
-                const resolvedPkg = resolveLinePackagingTotal(
-                  linePackagingTotals,
-                  srcOrderItem.id,
-                  idx,
-                  srcOrderItem.product_variant_id
-                );
-                if (resolvedPkg > 0) {
-                  invLinePkgTotals[invIt.id] = resolvedPkg;
-                  invLinePkgTotals[`#${idx}:${invIt.product_variant_id}`] = resolvedPkg;
-                }
-              }
-            );
-
-            if (
-              Object.keys(invStockSources).length > 0 ||
-              Object.keys(invLinePkgTotals).length > 0
-            ) {
-              await auth.db
-                .from("invoices")
-                .update({
-                  notes: formatDocumentNotes({
-                    packagingCharge,
-                    stockSources: invStockSources,
-                    linePackagingTotals: invLinePkgTotals,
-                    rawNotes: cleanNotes,
-                  }),
-                })
-                .eq("id", invRow.id)
-                .eq("business_id", businessId);
-            }
-            linkedInvoice = invRow;
-          }
         } else {
           linkedInvoice = { id: existingInv.id, invoice_number: "", status: "draft" };
         }
 
-        // Trigger real-time mobile push notification
         (async () => {
           try {
             const { data: custRow } = await auth.db
@@ -487,10 +598,12 @@ export async function PATCH(
                 (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
                 0
               ) + packagingCharge;
-            const itemsSummary = (orderItems || [])
-              .slice(0, 2)
-              .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
-              .join(", ") + ((orderItems || []).length > 2 ? ` +${(orderItems || []).length - 2} more` : "");
+            const itemsSummary =
+              (orderItems || [])
+                .slice(0, 2)
+                .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
+                .join(", ") +
+              ((orderItems || []).length > 2 ? ` +${(orderItems || []).length - 2} more` : "");
 
             const { sendPushToAllDevices } = await import("@/lib/notifications/push");
             const { formatINR } = await import("@/lib/formatting/currency");
@@ -503,7 +616,6 @@ export async function PATCH(
               requireInteraction: true,
             });
 
-            // Check if any stock finished or is low after this delivery
             const { data: lowStock } = await auth.db
               .from("v_stock_summary")
               .select("total_quantity_on_hand, stock_status, product_variants(name, products(name))")
@@ -540,14 +652,21 @@ export async function PATCH(
         });
       }
 
-      // No order items — just update status
-      await auth.db.from("orders").update({ status: "delivered", updated_at: new Date().toISOString() }).eq("id", orderId).eq("business_id", businessId);
-      return NextResponse.json({ success: true, status: "delivered", order_id: orderId, stock_deducted: false });
+      await auth.db
+        .from("orders")
+        .update({ status: "delivered", updated_at: new Date().toISOString() })
+        .eq("id", orderId)
+        .eq("business_id", businessId);
+      return NextResponse.json({
+        success: true,
+        status: "delivered",
+        order_id: orderId,
+        stock_deducted: false,
+      });
     }
 
     // ── CANCELLED: revert delivery stock movements + cancel linked draft invoice ─
     if (newStatus === "cancelled") {
-      // Reverse any delivery stock movements (reference_type has sequence suffixes like order_delivery:1, order_delivery_combo:...)
       if (order.delivery_stock_deducted) {
         await auth.db
           .from("stock_movements")
@@ -557,7 +676,6 @@ export async function PATCH(
           .like("reference_type", "order_delivery%");
       }
 
-      // Cancel linked draft invoices (don't touch finalized ones)
       await auth.db
         .from("invoices")
         .update({ status: "cancelled", updated_at: new Date().toISOString() })
@@ -567,7 +685,11 @@ export async function PATCH(
 
       const { error: updErr } = await auth.db
         .from("orders")
-        .update({ status: "cancelled", delivery_stock_deducted: false, updated_at: new Date().toISOString() })
+        .update({
+          status: "cancelled",
+          delivery_stock_deducted: false,
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", orderId)
         .eq("business_id", businessId);
 
@@ -575,7 +697,6 @@ export async function PATCH(
         return NextResponse.json({ success: false, error: updErr.message }, { status: 400 });
       }
 
-      // Trigger real-time mobile push notification
       (async () => {
         try {
           const { data: custRow } = await auth.db
@@ -587,7 +708,9 @@ export async function PATCH(
           const { sendPushToAllDevices } = await import("@/lib/notifications/push");
           await sendPushToAllDevices(auth.db, businessId, {
             title: `❌ Cancelled: ${custName}`,
-            body: `${order.order_number} cancelled${order.delivery_stock_deducted ? " • Stock restored to inventory" : ""}`,
+            body: `${order.order_number} cancelled${
+              order.delivery_stock_deducted ? " • Stock restored to inventory" : ""
+            }`,
             url: `/orders/${orderId}`,
             tag: `order-cancelled-${orderId}`,
           });
@@ -635,10 +758,11 @@ export async function PATCH(
               (s: number, it: any) => s + Number(it.quantity || 0) * Number(it.unit_price || 0),
               0
             ) + packagingCharge;
-          const itemsSummary = itemsList
-            .slice(0, 2)
-            .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
-            .join(", ") + (itemsList.length > 2 ? ` +${itemsList.length - 2} more` : "");
+          const itemsSummary =
+            itemsList
+              .slice(0, 2)
+              .map((it: any) => `${it.quantity}× ${it.product_variants?.products?.name || "Item"}`)
+              .join(", ") + (itemsList.length > 2 ? ` +${itemsList.length - 2} more` : "");
 
           const { sendPushToAllDevices } = await import("@/lib/notifications/push");
           const { formatINR } = await import("@/lib/formatting/currency");

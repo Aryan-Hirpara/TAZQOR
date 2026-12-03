@@ -10,6 +10,7 @@ import {
   FilePlus,
   Trash2,
   Ban,
+  Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -372,6 +373,16 @@ export default function OrdersPage() {
 
                       <td className="py-4 px-6 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          <Link
+                            href={`/orders/${o.id}/edit`}
+                            aria-label={`Edit order ${o.order_number}`}
+                            title="Edit Order"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/75 text-neutral-800 text-xs font-medium hover:bg-black hover:text-white border border-black/10 transition-all"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </Link>
+
                           {!o.invoiced && o.rawStatus !== "cancelled" && (
                             <Link
                               href={`/invoices/new?order_id=${o.id}`}
@@ -471,6 +482,15 @@ export default function OrdersPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <Link
+                      href={`/orders/${o.id}/edit`}
+                      aria-label={`Edit order ${o.order_number}`}
+                      className="inline-flex items-center justify-center gap-1 px-3.5 min-h-[40px] rounded-full bg-white/80 text-neutral-900 text-xs font-medium border border-black/15"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </Link>
+
                     <button
                       type="button"
                       onClick={() => {

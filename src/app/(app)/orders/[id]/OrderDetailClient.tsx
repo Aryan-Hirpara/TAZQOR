@@ -11,6 +11,7 @@ import {
   Trash2,
   Ban,
   Package,
+  Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -224,6 +225,14 @@ export default function OrderDetailClient({ id }: { id: string }) {
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={`/orders/${order.id}/edit`}
+              className="inline-flex items-center gap-1.5 px-4 h-10 rounded-full bg-white/85 text-neutral-900 border border-black/15 text-xs font-medium hover:bg-black hover:text-white transition-all"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit Order</span>
+            </Link>
+
             {order.linkedInvoice ? (
               <Link
                 href={`/invoices/${order.linkedInvoice.id}`}

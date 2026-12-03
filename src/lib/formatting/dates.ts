@@ -14,6 +14,38 @@ export function toLocalYMD(date: Date = new Date()): string {
 }
 
 /**
+ * Formats a date or timestamp as YYYY-MM-DD in Asia/Kolkata without UTC day shift.
+ */
+export function toIstYMD(date: Date | string | number = new Date()): string {
+  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+    return date.trim();
+  }
+  const d = typeof date === "object" ? date : new Date(date);
+  if (isNaN(d.getTime())) return toLocalYMD(new Date());
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === "year")?.value || "1970";
+  const m = parts.find((p) => p.type === "month")?.value || "01";
+  const day = parts.find((p) => p.type === "day")?.value || "01";
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Converts a YYYY-MM-DD date string to an IST noon timestamp string
+ * so stored `created_at` preserves the chosen calendar day across timezones.
+ */
+export function orderDateToCreatedAtIso(dateYmd: string | null | undefined): string | null {
+  if (!dateYmd || !/^\d{4}-\d{2}-\d{2}$/.test(dateYmd.trim())) {
+    return null;
+  }
+  return `${dateYmd.trim()}T12:00:00+05:30`;
+}
+
+/**
  * Formats a date into "15 Feb 2026" (en-IN).
  */
 export function formatDate(date: Date | string | number | null | undefined): string {

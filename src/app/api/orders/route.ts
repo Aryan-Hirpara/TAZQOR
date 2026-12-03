@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedRouteDb } from "@/lib/supabase/route-db";
+import { orderDateToCreatedAtIso, toIstYMD } from "@/lib/formatting/dates";
 import {
   formatDocumentNotes,
   type StockDeductionSource,
@@ -33,6 +34,12 @@ export async function POST(request: NextRequest) {
     const customerId =
       typeof body?.customer_id === "string" ? body.customer_id.trim() : "";
     const status = body?.status === "draft" ? "draft" : "confirmed";
+    const rawOrderDate =
+      typeof body?.order_date === "string" ? body.order_date.trim() : "";
+    const customCreatedAt =
+      rawOrderDate && rawOrderDate !== toIstYMD()
+        ? orderDateToCreatedAtIso(rawOrderDate)
+        : null;
     const rawNotes =
       typeof body?.notes === "string" && body.notes.trim()
         ? body.notes.trim()
@@ -87,15 +94,27 @@ export async function POST(request: NextRequest) {
 
     const orderNumber = String(orderNumberData);
 
+    const insertOrderPayload: {
+      business_id: string;
+      customer_id: string;
+      order_number: string;
+      status: "draft" | "confirmed";
+      notes: string | null;
+      created_at?: string;
+    } = {
+      business_id: businessId,
+      customer_id: customerId,
+      order_number: orderNumber,
+      status,
+      notes,
+    };
+    if (customCreatedAt) {
+      insertOrderPayload.created_at = customCreatedAt;
+    }
+
     const { data: insertedOrder, error: orderErr } = await auth.db
       .from("orders")
-      .insert({
-        business_id: businessId,
-        customer_id: customerId,
-        order_number: orderNumber,
-        status,
-        notes,
-      })
+      .insert(insertOrderPayload)
       .select("*")
       .single();
 

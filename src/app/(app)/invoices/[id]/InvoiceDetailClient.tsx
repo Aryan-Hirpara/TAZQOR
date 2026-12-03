@@ -883,11 +883,11 @@ export default function InvoiceDetailClient({ id }: { id: string }) {
           <div className="py-6 border-b border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div className="space-y-1">
               <span className="text-[10px] font-bold text-neutral-600 uppercase tracking-wider block">
-                Billed To (Customer)
+                Billed To
               </span>
               <h3 className="text-sm font-bold text-gray-900">{invoice.customer.name}</h3>
               {invoice.customer.contact && (
-                <p className="text-gray-600">Attn: {invoice.customer.contact}</p>
+                <p className="text-gray-600">{invoice.customer.contact}</p>
               )}
               {invoice.customer.address && <p className="text-gray-500">{invoice.customer.address}</p>}
               {invoice.customer.city && <p className="text-gray-500">{invoice.customer.city}</p>}
