@@ -845,16 +845,16 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                         key={key}
                         type="button"
                         onClick={() => setEditForm((prev) => ({ ...prev, type: key }))}
-                        className={`flex items-center justify-center gap-1.5 h-9 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                        className={`flex items-center justify-center gap-1 h-9 px-1.5 rounded-full text-[11px] sm:text-xs font-medium transition-all cursor-pointer min-w-0 ${
                           active
                             ? "bg-black text-white shadow-sm"
                             : "text-neutral-600 hover:text-neutral-900"
                         }`}
                       >
                         <Icon
-                          className={`w-3.5 h-3.5 ${active ? "text-[#E0FE52]" : "text-neutral-500"}`}
+                          className={`w-3.5 h-3.5 shrink-0 ${active ? "text-[#E0FE52]" : "text-neutral-500"}`}
                         />
-                        <span>{label}</span>
+                        <span className="truncate">{label}</span>
                       </button>
                     );
                   })}
@@ -1015,8 +1015,8 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1 min-w-0">
                   <label className="text-xs font-medium text-neutral-700">City</label>
                   <input
                     type="text"
@@ -1025,7 +1025,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                     className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <label className="text-xs font-medium text-neutral-700">State</label>
                   <input
                     type="text"
@@ -1036,8 +1036,8 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1 min-w-0">
                   <label className="text-xs font-medium text-neutral-700">District</label>
                   <input
                     type="text"
@@ -1046,7 +1046,7 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                     className="w-full h-10 px-4 text-xs rounded-full border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52]"
                   />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <label className="text-xs font-medium text-neutral-700">PIN Code</label>
                   <input
                     type="text"

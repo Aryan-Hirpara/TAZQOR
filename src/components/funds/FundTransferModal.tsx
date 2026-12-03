@@ -44,13 +44,13 @@ const ACTION_OPTIONS: Array<{
   {
     type: "fetch_from_bank",
     label: "Withdraw Cash for Expenses",
-    shortLabel: "Withdraw for Expense",
+    shortLabel: "Expense Cash",
     helper: "Take funds from Business Bank to pay upcoming expenses",
   },
   {
     type: "partner_transfer",
     label: "Partner Expense Settlement",
-    shortLabel: "Partner Transfer",
+    shortLabel: "Partner Pay",
     helper: "Record a direct payment between Aryan & Yug to settle 50/50 expenses",
   },
   {
@@ -188,13 +188,14 @@ function FundTransferModalBody({
   const equalizer = balances.expenseEqualizer;
 
   return (
-    <div className="p-5 sm:p-6">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+    <form onSubmit={handleSubmit} className="flex flex-col max-h-[90dvh] w-full min-w-0">
+      {/* Sticky Header */}
+      <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-black/5 shrink-0 flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 rounded-2xl bg-neutral-900 text-[#E0FE52] flex items-center justify-center shrink-0">
             <Building2 className="w-4 h-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h3 id={titleId} className="text-sm sm:text-base font-medium text-neutral-900">
               Record Bank / Fund Transaction
             </h3>
@@ -208,47 +209,48 @@ function FundTransferModalBody({
           onClick={onClose}
           disabled={submitting}
           aria-label="Close modal"
-          className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-500 cursor-pointer disabled:opacity-50"
+          className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-500 cursor-pointer disabled:opacity-50 shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* 4 Action Type Selector */}
-      <div className="grid grid-cols-2 gap-1.5 mt-4 p-1 bg-neutral-100 rounded-2xl">
-        {ACTION_OPTIONS.map((opt) => {
-          const active = opt.type === transferType;
-          const Icon =
-            opt.type === "deposit_to_bank"
-              ? ArrowDownToLine
-              : opt.type === "fetch_from_bank"
-              ? Building2
-              : opt.type === "partner_transfer"
-              ? ArrowLeftRight
-              : PlusCircle;
-          return (
-            <button
-              key={opt.type}
-              type="button"
-              onClick={() => handleSelectAction(opt.type)}
-              className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[11px] sm:text-xs font-medium transition-all cursor-pointer ${
-                active
-                  ? "bg-neutral-900 text-[#E0FE52]"
-                  : "text-neutral-600 hover:text-neutral-900 hover:bg-white/70"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{opt.shortLabel}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Independently Scrollable Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 space-y-3.5">
+        {/* 4 Action Type Selector */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-neutral-100 rounded-2xl">
+          {ACTION_OPTIONS.map((opt) => {
+            const active = opt.type === transferType;
+            const Icon =
+              opt.type === "deposit_to_bank"
+                ? ArrowDownToLine
+                : opt.type === "fetch_from_bank"
+                ? Building2
+                : opt.type === "partner_transfer"
+                ? ArrowLeftRight
+                : PlusCircle;
+            return (
+              <button
+                key={opt.type}
+                type="button"
+                onClick={() => handleSelectAction(opt.type)}
+                className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] sm:text-xs font-medium transition-all cursor-pointer min-w-0 ${
+                  active
+                    ? "bg-neutral-900 text-[#E0FE52]"
+                    : "text-neutral-600 hover:text-neutral-900 hover:bg-white/70"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">{opt.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
 
-      <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
         {/* Account Selection by Action Type */}
         {transferType === "deposit_to_bank" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label htmlFor="fund-deposit-from" className="block text-xs font-medium text-neutral-700">
                 Deposited By
               </label>
@@ -267,11 +269,11 @@ function FundTransferModalBody({
                 <option value="Yug">Yug (Collected cash)</option>
               </StyledSelect>
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <span className="block text-xs font-medium text-neutral-700">To Account</span>
-              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between">
-                <span>Business Bank</span>
-                <span className="text-[11px] font-light text-neutral-500">
+              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between gap-2">
+                <span className="truncate">Business Bank</span>
+                <span className="text-[11px] font-light text-neutral-500 shrink-0">
                   Bal: {formatINR(balances.bank.balance)}
                 </span>
               </div>
@@ -281,16 +283,16 @@ function FundTransferModalBody({
 
         {transferType === "fetch_from_bank" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <span className="block text-xs font-medium text-neutral-700">From Account</span>
-              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between">
-                <span>Business Bank</span>
-                <span className="text-[11px] font-light text-neutral-500">
+              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between gap-2">
+                <span className="truncate">Business Bank</span>
+                <span className="text-[11px] font-light text-neutral-500 shrink-0">
                   Bal: {formatINR(balances.bank.balance)}
                 </span>
               </div>
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label htmlFor="fund-fetch-to" className="block text-xs font-medium text-neutral-700">
                 Taken By (For Expenses)
               </label>
@@ -309,7 +311,7 @@ function FundTransferModalBody({
 
         {transferType === "partner_transfer" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label htmlFor="fund-partner-from" className="block text-xs font-medium text-neutral-700">
                 Who Pays (From)
               </label>
@@ -323,7 +325,7 @@ function FundTransferModalBody({
                 <option value="Yug">Yug</option>
               </StyledSelect>
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <span className="block text-xs font-medium text-neutral-700">Receives (To)</span>
               <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center">
                 {to_party}
@@ -334,7 +336,7 @@ function FundTransferModalBody({
 
         {transferType === "capital_to_bank" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label htmlFor="fund-capital-from" className="block text-xs font-medium text-neutral-700">
                 Capital Source
               </label>
@@ -349,11 +351,11 @@ function FundTransferModalBody({
                 <option value="Yug">Yug (Personal Capital)</option>
               </StyledSelect>
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <span className="block text-xs font-medium text-neutral-700">To Account</span>
-              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between">
-                <span>Business Bank</span>
-                <span className="text-[11px] font-light text-neutral-500">
+              <div className="h-10 px-3.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-900 text-xs font-medium flex items-center justify-between gap-2">
+                <span className="truncate">Business Bank</span>
+                <span className="text-[11px] font-light text-neutral-500 shrink-0">
                   Bal: {formatINR(balances.bank.balance)}
                 </span>
               </div>
@@ -363,7 +365,7 @@ function FundTransferModalBody({
 
         {/* Quick-Fill Helper Banner */}
         {transferType === "deposit_to_bank" && partnerUndeposited > 0 && (
-          <div className="rounded-xl bg-neutral-50 border border-neutral-200/80 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+          <div className="rounded-xl bg-neutral-50 border border-neutral-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="text-neutral-600">
               Pending cash with {partner}:{" "}
               <strong className="text-neutral-900">{formatINR(partnerUndeposited)}</strong>
@@ -379,7 +381,7 @@ function FundTransferModalBody({
         )}
 
         {transferType === "partner_transfer" && !equalizer.isSettled && equalizer.fromPartner && (
-          <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+          <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="text-amber-900">
               50/50 expense balance: <strong>{equalizer.fromPartner}</strong> owes{" "}
               <strong>{equalizer.toPartner}</strong>{" "}
@@ -400,7 +402,7 @@ function FundTransferModalBody({
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <label htmlFor="fund-transfer-amount" className="block text-xs font-medium text-neutral-700">
               Amount (₹) <span aria-hidden="true">*</span>
             </label>
@@ -408,6 +410,7 @@ function FundTransferModalBody({
               ref={amountInputRef}
               id="fund-transfer-amount"
               type="number"
+              inputMode="decimal"
               step="0.01"
               min="0.01"
               value={amount}
@@ -417,11 +420,11 @@ function FundTransferModalBody({
               }}
               placeholder="0.00"
               required
-              className="w-full h-10 px-3.5 text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+              className="w-full min-w-0 h-10 px-3.5 text-base sm:text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <label htmlFor="fund-transfer-date" className="block text-xs font-medium text-neutral-700">
               Transaction Date <span aria-hidden="true">*</span>
             </label>
@@ -431,13 +434,13 @@ function FundTransferModalBody({
               value={transferDate}
               onChange={(e) => setTransferDate(e.target.value)}
               required
-              className="w-full h-10 px-3.5 text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+              className="w-full min-w-0 h-10 px-3.5 text-base sm:text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <label htmlFor="fund-transfer-ref" className="block text-xs font-medium text-neutral-700">
               Mode / Ref (optional)
             </label>
@@ -448,11 +451,11 @@ function FundTransferModalBody({
               onChange={(e) => setReference(e.target.value)}
               placeholder="e.g. Cash deposit / UPI Ref"
               maxLength={120}
-              className="w-full h-10 px-3.5 text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+              className="w-full min-w-0 h-10 px-3.5 text-base sm:text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <label htmlFor="fund-transfer-notes" className="block text-xs font-medium text-neutral-700">
               Notes (optional)
             </label>
@@ -463,7 +466,7 @@ function FundTransferModalBody({
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g. Nov cash deposit / 50-50 settle"
               maxLength={500}
-              className="w-full h-10 px-3.5 text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
+              className="w-full min-w-0 h-10 px-3.5 text-base sm:text-xs bg-white rounded-xl border border-neutral-200 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D7FF00]"
             />
           </div>
         </div>
@@ -473,27 +476,28 @@ function FundTransferModalBody({
             {error}
           </p>
         )}
+      </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="px-4 h-10 rounded-full text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition-all cursor-pointer disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="inline-flex items-center gap-1.5 px-5 h-10 rounded-full text-xs font-medium bg-black text-white hover:bg-neutral-800 transition-all cursor-pointer disabled:opacity-50"
-          >
-            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>{submitting ? "Saving..." : "Save Entry"}</span>
-          </button>
-        </div>
-      </form>
-    </div>
+      {/* Sticky Footer — Always Contained Inside Dialog */}
+      <div className="px-4 sm:px-6 py-3.5 border-t border-black/5 bg-white/80 shrink-0 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={submitting}
+          className="px-4 h-10 rounded-full text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition-all cursor-pointer disabled:opacity-50"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={submitting}
+          className="inline-flex items-center gap-1.5 px-5 h-10 rounded-full text-xs font-medium bg-black text-white hover:bg-neutral-800 transition-all cursor-pointer disabled:opacity-50"
+        >
+          {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+          <span>{submitting ? "Saving..." : "Save Entry"}</span>
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -544,7 +548,7 @@ export function FundTransferModal({
           e.clientX <= rect.left + rect.width;
         if (!inside) onClose();
       }}
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-[28px] bg-white/95 backdrop-blur-2xl border border-white shadow-[0_24px_60px_rgba(0,0,0,0.18)] p-0 backdrop:bg-black/45 backdrop:backdrop-blur-sm overflow-visible"
+      className="m-auto w-[calc(100vw-2rem)] max-w-lg max-h-[90dvh] rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-0 text-neutral-900 shadow-[0_24px_60px_rgba(0,0,0,0.18)] outline-none overflow-hidden overscroll-contain backdrop:bg-black/45 backdrop:backdrop-blur-sm"
     >
       {open && (
         <FundTransferModalBody

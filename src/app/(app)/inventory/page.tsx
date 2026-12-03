@@ -808,7 +808,7 @@ export default function InventoryPage() {
       {/* Receive Stock Modal */}
       <Dialog open={receiveStockOpen} onOpenChange={setReceiveStockOpen}>
         <DialogContent className="sm:max-w-lg p-6 rounded-[28px] bg-white/95 backdrop-blur-2xl border border-white/80 shadow-2xl">
-          <DialogHeader className="pb-3 border-b border-neutral-100">
+          <DialogHeader className="pb-3 pr-8 border-b border-neutral-100 text-left">
             <DialogTitle className="text-base font-normal text-neutral-900">
               Receive Stock from Supplier / Factory
             </DialogTitle>
@@ -844,8 +844,8 @@ export default function InventoryPage() {
               </StyledSelect>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label className="block text-xs font-normal text-neutral-700">
                     Batch Number *
@@ -880,7 +880,7 @@ export default function InventoryPage() {
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
                   Quantity (Units) *
                 </label>
@@ -895,8 +895,8 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
                   Manufacturing Date
                 </label>
@@ -904,11 +904,11 @@ export default function InventoryPage() {
                   type="date"
                   value={receiveForm.mfg_date}
                   onChange={(e) => setReceiveForm({ ...receiveForm, mfg_date: e.target.value })}
-                  className="w-full h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                  className="w-full min-w-0 h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
                   Expiry Date
                 </label>
@@ -916,13 +916,13 @@ export default function InventoryPage() {
                   type="date"
                   value={receiveForm.expiry_date}
                   onChange={(e) => setReceiveForm({ ...receiveForm, expiry_date: e.target.value })}
-                  className="w-full h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
+                  className="w-full min-w-0 h-11 px-4 text-xs bg-white/60 backdrop-blur-md rounded-full border border-neutral-200/80 text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#D4F732]"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
                   Cost Per Unit (₹)
                 </label>
@@ -963,7 +963,7 @@ export default function InventoryPage() {
       {/* Adjust Stock Modal */}
       <Dialog open={adjustStockOpen} onOpenChange={setAdjustStockOpen}>
         <DialogContent className="sm:max-w-md p-6 rounded-[28px] bg-white/95 backdrop-blur-2xl border border-white/80 shadow-2xl">
-          <DialogHeader className="pb-3 border-b border-neutral-100">
+          <DialogHeader className="pb-3 pr-8 border-b border-neutral-100 text-left">
             <DialogTitle className="text-base font-normal text-neutral-900">
               Record Stock Adjustment
             </DialogTitle>
@@ -992,8 +992,8 @@ export default function InventoryPage() {
               </StyledSelect>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
                   Adjustment Type
                 </label>
@@ -1053,7 +1053,7 @@ export default function InventoryPage() {
       {/* Pack from Bulk Liquid Modal */}
       <Dialog open={packFromBulkOpen} onOpenChange={setPackFromBulkOpen}>
         <DialogContent className="sm:max-w-lg p-6 rounded-[28px] bg-white/95 backdrop-blur-2xl border border-white/80 shadow-2xl">
-          <DialogHeader className="pb-3 border-b border-neutral-100">
+          <DialogHeader className="pb-3 pr-8 border-b border-neutral-100 text-left">
             <DialogTitle className="text-base font-normal text-neutral-900 flex items-center gap-2">
               <Droplets className="w-5 h-5 text-sky-600" />
               <span>Pack / Bottle from Bulk Liquid</span>
@@ -1114,8 +1114,8 @@ export default function InventoryPage() {
               </StyledSelect>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
                   Packs to Make (Units) *
                 </label>
@@ -1155,8 +1155,8 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-normal text-neutral-700 mb-1.5">
                   Packaging Cost / Unit (₹)
                 </label>

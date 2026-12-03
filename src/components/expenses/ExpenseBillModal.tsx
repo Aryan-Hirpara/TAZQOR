@@ -64,7 +64,7 @@ export function ExpenseBillModal({ expense, onClose }: ExpenseBillModalProps) {
         }
         pressedOutsideRef.current = false;
       }}
-      className="m-auto w-[calc(100vw-2rem)] max-w-3xl rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-5 sm:p-6 text-neutral-900 shadow-2xl outline-none"
+      className="m-auto w-[calc(100vw-2rem)] max-w-3xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-4 sm:p-6 text-neutral-900 shadow-2xl outline-none"
     >
       {expense && expense.receipt_url && (
         <div className="space-y-4">

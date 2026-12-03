@@ -182,68 +182,71 @@ function PaymentCollectorModalBody({
   };
 
   return (
-    <>
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-full bg-neutral-100 text-neutral-900 flex items-center justify-center shrink-0 border border-black/10">
-            <Users className="w-5 h-5" aria-hidden="true" />
+    <div className="flex flex-col max-h-[90dvh] w-full min-w-0">
+      <div className="px-5 sm:px-6 pt-5 pb-3 border-b border-black/5 shrink-0">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-neutral-100 text-neutral-900 flex items-center justify-center shrink-0 border border-black/10">
+              <Users className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 id={titleId} className="text-lg font-semibold tracking-tight text-neutral-900">
+                Assign Payment Collector
+              </h2>
+              <p className="text-xs text-neutral-500 mt-0.5 truncate">
+                {payment.customer_name} • {formatINR(payment.amount)}
+                {payment.order_number ? ` • ${payment.order_number}` : ""}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-lg font-semibold tracking-tight text-neutral-900">
-              Assign Payment Collector
-            </h2>
-            <p className="text-xs text-neutral-500 mt-0.5 truncate">
-              {payment.customer_name} • {formatINR(payment.amount)}
-              {payment.order_number ? ` • ${payment.order_number}` : ""}
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => !submitting && onClose()}
+            aria-label="Close modal"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => !submitting && onClose()}
-          aria-label="Close modal"
-          className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
 
-      {/* Mode Tabs */}
-      <div className="mt-4 grid grid-cols-2 gap-2 p-1 rounded-full bg-neutral-100 border border-black/5">
-        <button
-          type="button"
-          onClick={() => {
-            setTab("assign");
-            setError(null);
-          }}
-          className={`h-9 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            tab === "assign"
-              ? "bg-black text-white shadow-sm"
-              : "text-neutral-600 hover:text-neutral-900"
-          }`}
-        >
-          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Single Collector</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setTab("split");
-            setError(null);
-          }}
-          className={`h-9 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            tab === "split"
-              ? "bg-black text-white shadow-sm"
-              : "text-neutral-600 hover:text-neutral-900"
-          }`}
-        >
-          <Split className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Split Payment</span>
-        </button>
+        {/* Mode Tabs */}
+        <div className="mt-4 grid grid-cols-2 gap-2 p-1 rounded-full bg-neutral-100 border border-black/5">
+          <button
+            type="button"
+            onClick={() => {
+              setTab("assign");
+              setError(null);
+            }}
+            className={`h-9 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              tab === "assign"
+                ? "bg-black text-white shadow-sm"
+                : "text-neutral-600 hover:text-neutral-900"
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Single Collector</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab("split");
+              setError(null);
+            }}
+            className={`h-9 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              tab === "split"
+                ? "bg-black text-white shadow-sm"
+                : "text-neutral-600 hover:text-neutral-900"
+            }`}
+          >
+            <Split className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Split Payment</span>
+          </button>
+        </div>
       </div>
 
       {tab === "assign" ? (
-        <form onSubmit={handleAssignSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleAssignSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-4">
           <div className="space-y-1.5">
             <label
               htmlFor="edit-pay-collected-by"
@@ -335,8 +338,9 @@ function PaymentCollectorModalBody({
               {error}
             </div>
           )}
+          </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="px-5 sm:px-6 py-3.5 border-t border-black/5 bg-white/80 shrink-0 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => !submitting && onClose()}
@@ -360,7 +364,8 @@ function PaymentCollectorModalBody({
           </div>
         </form>
       ) : (
-        <form onSubmit={handleSplitSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleSplitSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-4">
           <p className="text-[11px] text-neutral-600 leading-relaxed">
             Divide this <strong>{formatINR(targetAmount)}</strong> collection between partners so
             both totals stay accurate while the bill balance stays unchanged.
@@ -370,9 +375,9 @@ function PaymentCollectorModalBody({
             {slices.map((slice, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-2xl bg-neutral-50 border border-neutral-200/80 grid grid-cols-12 gap-2 items-center"
+                className="p-3 rounded-2xl bg-neutral-50 border border-neutral-200/80 grid grid-cols-2 sm:grid-cols-12 gap-2 items-center"
               >
-                <div className="col-span-5">
+                <div className="col-span-1 sm:col-span-5 min-w-0">
                   <StyledSelect
                     aria-label={`Collector for split row ${idx + 1}`}
                     value={slice.collected_by}
@@ -394,7 +399,7 @@ function PaymentCollectorModalBody({
                   </StyledSelect>
                 </div>
 
-                <div className="col-span-4">
+                <div className="col-span-1 sm:col-span-4 min-w-0">
                   <StyledSelect
                     aria-label={`Method for split row ${idx + 1}`}
                     value={slice.method}
@@ -416,7 +421,7 @@ function PaymentCollectorModalBody({
                   </StyledSelect>
                 </div>
 
-                <div className="col-span-3">
+                <div className="col-span-2 sm:col-span-3 min-w-0">
                   <input
                     aria-label={`Amount for split row ${idx + 1}`}
                     type="number"
@@ -461,8 +466,9 @@ function PaymentCollectorModalBody({
               {error}
             </div>
           )}
+          </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="px-5 sm:px-6 py-3.5 border-t border-black/5 bg-white/80 shrink-0 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => !submitting && onClose()}
@@ -486,7 +492,7 @@ function PaymentCollectorModalBody({
           </div>
         </form>
       )}
-    </>
+    </div>
   );
 }
 
@@ -534,7 +540,7 @@ export function PaymentCollectorModal({
           onClose();
         }
       }}
-      className="m-auto w-[calc(100vw-2rem)] max-w-lg rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-6 sm:p-7 text-neutral-900 shadow-2xl outline-none"
+      className="m-auto w-[calc(100vw-2rem)] max-w-lg max-h-[90dvh] rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-0 text-neutral-900 shadow-2xl outline-none overflow-hidden overscroll-contain"
     >
       {payment && (
         <PaymentCollectorModalBody

@@ -567,7 +567,7 @@ export default function ExpensesPage() {
           }
           pressedOutsideEditRef.current = false;
         }}
-        className="m-auto w-[calc(100vw-2rem)] max-w-2xl rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-6 sm:p-7 text-neutral-900 shadow-2xl outline-none"
+        className="m-auto w-[calc(100vw-2rem)] max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-5 sm:p-6 text-neutral-900 shadow-2xl outline-none"
       >
         {editingExpense && (
           <div className="space-y-5">

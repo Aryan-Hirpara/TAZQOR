@@ -70,7 +70,7 @@ export function ConfirmDialog({
           onClose();
         }
       }}
-      className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-6 sm:p-7 text-neutral-900 shadow-2xl outline-none"
+      className="m-auto w-[calc(100vw-2rem)] max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-5 sm:p-6 text-neutral-900 shadow-2xl outline-none"
     >
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3.5 min-w-0">
