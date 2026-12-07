@@ -3,15 +3,17 @@
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Handshake, MapPin, Save, Store, User } from "lucide-react";
+import { ArrowLeft, Handshake, Save, Store, User } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
+import { LocationMapPicker } from "@/components/customers/LocationMapPicker";
 import { createCustomer } from "@/lib/services/customers";
 import {
   CUSTOMER_CATEGORY_META,
   type CustomerCategory,
   isCustomerCategory,
 } from "@/lib/customers/customer-category";
+
 
 export default function NewCustomerPage() {
   const router = useRouter();
@@ -107,28 +109,6 @@ export default function NewCustomerPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleGetCurrentLocation = () => {
-    if (!navigator.geolocation) {
-      toast.error("Geolocation is not supported by your browser");
-      return;
-    }
-
-    toast.info("Requesting GPS coordinates...");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setForm((prev) => ({
-          ...prev,
-          lat: pos.coords.latitude.toFixed(6),
-          lng: pos.coords.longitude.toFixed(6),
-        }));
-        toast.success("Current location captured!");
-      },
-      (err) => {
-        toast.error("Could not capture GPS location: " + err.message);
-      }
-    );
   };
 
   return (
@@ -589,10 +569,11 @@ export default function NewCustomerPage() {
                   ? "Dispatch / Drop-off Address"
                   : "Delivery Address"}
               </label>
-              <textarea
-                id={`${uid}-address`}
-                name="delivery_address"
-                value={form.delivery_address}
+                <textarea
+                  id={`${uid}-address`}
+                  name="delivery_address"
+                  autoComplete="street-address"
+                  value={form.delivery_address}
                 onChange={(e) => setForm({ ...form, delivery_address: e.target.value })}
                 rows={2}
                 placeholder={
@@ -618,6 +599,7 @@ export default function NewCustomerPage() {
                   id={`${uid}-city`}
                   name="city"
                   type="text"
+                  autoComplete="address-level2"
                   value={form.city}
                   onChange={(e) => setForm({ ...form, city: e.target.value })}
                   className="w-full h-10 px-4 text-base sm:text-xs bg-white/85 backdrop-blur-md rounded-full border border-black/10 text-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E0FE52]"
@@ -652,6 +634,7 @@ export default function NewCustomerPage() {
                   id={`${uid}-state`}
                   name="state"
                   type="text"
+                  autoComplete="address-level1"
                   value={form.state}
                   onChange={(e) => setForm({ ...form, state: e.target.value })}
                   className="w-full h-10 px-4 text-base sm:text-xs bg-white/85 backdrop-blur-md rounded-full border border-black/10 text-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E0FE52]"
@@ -670,6 +653,7 @@ export default function NewCustomerPage() {
                   name="pin"
                   type="text"
                   inputMode="numeric"
+                  autoComplete="postal-code"
                   value={form.pin}
                   onChange={(e) => setForm({ ...form, pin: e.target.value })}
                   className="w-full h-10 px-4 text-base sm:text-xs bg-white/85 backdrop-blur-md rounded-full border border-black/10 text-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E0FE52]"
@@ -701,52 +685,25 @@ export default function NewCustomerPage() {
               />
             </div>
 
-            {/* GPS Coordinates Capture */}
-            <div className="p-4 rounded-2xl bg-white/50 border border-white/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <span className="text-xs font-normal text-neutral-900 block">
-                  {category === "retailer"
-                    ? "GPS Coordinates for Delivery Pin"
-                    : category === "reseller"
-                    ? "GPS Coordinates for Drop-off Map"
-                    : "GPS Coordinates for Store Map"}
-                </span>
-                <span className="text-[11px] font-light text-neutral-500">
-                  Latitude: {form.lat || "Not captured"} • Longitude: {form.lng || "Not captured"}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleGetCurrentLocation}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-black text-white text-xs font-light shadow-sm hover:scale-105 active:scale-95 transition-all shrink-0 cursor-pointer"
-              >
-                <MapPin className="w-3.5 h-3.5 text-[#E0FE52]" aria-hidden="true" />
-                <span>Capture GPS</span>
-              </button>
-            </div>
-
-            {/* Google Maps Pin Location Preview */}
-            {form.lat && form.lng ? (
-              <div className="rounded-2xl overflow-hidden border border-white/70 h-48 bg-neutral-100 relative">
-                <iframe
-                  title="Google Maps Location Preview"
-                  src={`https://www.google.com/maps?q=${form.lat},${form.lng}&z=14&output=embed`}
-                  width="100%"
-                  height="100%"
-                  style={{ border: 0 }}
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                />
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-dashed border-black/15 h-28 bg-white/30 flex items-center justify-center text-xs text-neutral-500 font-light px-4 text-center">
-                {category === "retailer"
-                  ? "Click Capture GPS to preview the delivery pin on the map"
-                  : category === "reseller"
-                  ? "Click Capture GPS to preview the drop-off pin on the map"
-                  : "Click Capture GPS to preview the store pin on the map"}
-              </div>
-            )}
+            {/* Optional Google Maps Store Location */}
+            <LocationMapPicker
+              lat={form.lat}
+              lng={form.lng}
+              shopName={category === "retailer" ? form.name : form.shop_name}
+              deliveryAddress={form.delivery_address}
+              city={form.city}
+              district={form.district}
+              state={form.state}
+              pin={form.pin}
+              defaultExpanded
+              onChangeCoordinates={({ lat, lng }) =>
+                setForm((prev) => ({
+                  ...prev,
+                  lat,
+                  lng,
+                }))
+              }
+            />
           </div>
 
           <div className="pt-4">

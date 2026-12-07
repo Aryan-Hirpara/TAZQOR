@@ -25,6 +25,7 @@ import {
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { LocationMapPicker } from "@/components/customers/LocationMapPicker";
 import { formatINR } from "@/lib/formatting/currency";
 import { getCustomerById, deleteCustomer, updateCustomer, Customer } from "@/lib/services/customers";
 import {
@@ -32,6 +33,7 @@ import {
   type CustomerCategory,
   getCustomerSecondaryLine,
 } from "@/lib/customers/customer-category";
+
 import {
   computeOrderTotalWithPackaging,
   resolveEffectiveInvoiceDate,
@@ -109,6 +111,8 @@ export default function CustomerDetailClient({ id }: { id: string }) {
     district: string;
     state: string;
     pin: string;
+    lat: string;
+    lng: string;
     notes: string;
   }>({
     name: "",
@@ -125,6 +129,8 @@ export default function CustomerDetailClient({ id }: { id: string }) {
     district: "",
     state: "",
     pin: "",
+    lat: "",
+    lng: "",
     notes: "",
   });
 
@@ -287,6 +293,8 @@ export default function CustomerDetailClient({ id }: { id: string }) {
       district: customer.district || "",
       state: customer.state || "",
       pin: customer.pin || "",
+      lat: customer.lat != null ? String(customer.lat) : "",
+      lng: customer.lng != null ? String(customer.lng) : "",
       notes: customer.notes || "",
     });
     setEditOpen(true);
@@ -319,6 +327,8 @@ export default function CustomerDetailClient({ id }: { id: string }) {
       district: editForm.district,
       state: editForm.state,
       pin: editForm.pin,
+      lat: editForm.lat ? Number(editForm.lat) : null,
+      lng: editForm.lng ? Number(editForm.lng) : null,
       notes: editForm.notes,
     };
 
@@ -1099,6 +1109,27 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                   className="w-full px-4 py-2.5 text-xs rounded-2xl border border-black/10 bg-white focus:outline-none focus:ring-2 focus:ring-[#E0FE52] resize-none"
                 />
               </div>
+
+              <LocationMapPicker
+                key={`edit-map-${customer.id}-${editOpen}`}
+                lat={editForm.lat}
+                lng={editForm.lng}
+                shopName={editForm.type === "retailer" ? editForm.name : editForm.shop_name}
+                deliveryAddress={editForm.delivery_address}
+                city={editForm.city}
+                district={editForm.district}
+                state={editForm.state}
+                pin={editForm.pin}
+                defaultExpanded={Boolean(editForm.lat && editForm.lng)}
+                heightClass="h-[220px] sm:h-[260px]"
+                onChangeCoordinates={({ lat, lng }) =>
+                  setEditForm((prev) => ({
+                    ...prev,
+                    lat,
+                    lng,
+                  }))
+                }
+              />
               </div>
 
               <div className="p-4 border-t border-neutral-100 bg-white shrink-0">

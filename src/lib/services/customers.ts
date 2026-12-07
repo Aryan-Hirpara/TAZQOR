@@ -26,8 +26,8 @@ export interface Customer {
   district?: string;
   state: string;
   pin?: string;
-  lat?: number;
-  lng?: number;
+  lat?: number | null;
+  lng?: number | null;
   notes?: string;
   status: "active" | "archived";
   customer_code?: string;
@@ -115,6 +115,10 @@ export async function getCustomers(query?: {
             c.shop_name.toLowerCase().includes(q) ||
             c.phone.includes(q) ||
             (c.city || "").toLowerCase().includes(q) ||
+            (c.district || "").toLowerCase().includes(q) ||
+            (c.state || "").toLowerCase().includes(q) ||
+            (c.pin || "").toLowerCase().includes(q) ||
+            (c.delivery_address || "").toLowerCase().includes(q) ||
             (c.customer_code || "").toLowerCase().includes(q)
         );
       }
@@ -249,8 +253,12 @@ export async function updateCustomer(
     if (data.district !== undefined) updatePayload.district = data.district?.trim() || null;
     if (data.state !== undefined) updatePayload.state = data.state?.trim() || null;
     if (data.pin !== undefined) updatePayload.pin = data.pin?.trim() || null;
-    if (data.lat !== undefined) updatePayload.lat = data.lat || null;
-    if (data.lng !== undefined) updatePayload.lng = data.lng || null;
+    if (data.lat !== undefined) {
+      updatePayload.lat = data.lat !== null && Number.isFinite(Number(data.lat)) ? Number(data.lat) : null;
+    }
+    if (data.lng !== undefined) {
+      updatePayload.lng = data.lng !== null && Number.isFinite(Number(data.lng)) ? Number(data.lng) : null;
+    }
     if (data.notes !== undefined) updatePayload.notes = data.notes?.trim() || null;
 
     updatePayload.updated_at = new Date().toISOString();
