@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useRef } from "react";
 import { Download, ExternalLink, FileText, Image as ImageIcon, X } from "lucide-react";
-import type { ExpenseRecord } from "@/lib/expenses/expense-record";
+import { formatExpensePayersLabel, type ExpenseRecord } from "@/lib/expenses/expense-record";
 
 interface ExpenseBillModalProps {
   expense: ExpenseRecord | null;
@@ -82,7 +82,7 @@ export function ExpenseBillModal({ expense, onClose }: ExpenseBillModalProps) {
                   {expense.expense_name} — Bill
                 </h2>
                 <p className="text-xs text-neutral-500 truncate">
-                  {expense.bill_file_name || "Expense receipt"} · Paid by {expense.paid_by}
+                  {expense.bill_file_name || "Expense receipt"} · Paid by {formatExpensePayersLabel(expense)}
                 </p>
               </div>
             </div>

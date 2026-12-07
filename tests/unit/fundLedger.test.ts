@@ -375,4 +375,85 @@ describe("fund-ledger helpers", () => {
     expect(dec.closingBalance).toBe(11500);
     expect(dec.entries.map((e) => e.runningBalance)).toEqual([12000, 10000, 11500]);
   });
+
+  it("allocates split expenses across Aryan, Yug, and Business Bank in fund balances & bank statement", () => {
+    const splitExpenses: ExpenseRecord[] = [
+      {
+        id: "e-split-partners",
+        expense_name: "Packaging Machine",
+        paid_by: "Split",
+        is_split: true,
+        payer_splits: [
+          { payer: "Aryan", amount: 2000 },
+          { payer: "Yug", amount: 8000 },
+        ],
+        date: "2026-12-07",
+        vendor: "Machinery Co",
+        description: "",
+        amount: 10000,
+        payment_method: "UPI",
+        receipt_url: null,
+        bill_file_name: null,
+        bill_kind: null,
+      },
+    ];
+
+    const partnerSnap = computeFundBalances([], splitExpenses, []);
+    expect(partnerSnap.totalExpensesAllSources).toBe(10000);
+    expect(partnerSnap.partners.Aryan.expensesPaid).toBe(2000);
+    expect(partnerSnap.partners.Yug.expensesPaid).toBe(8000);
+    expect(partnerSnap.expenseEqualizer).toEqual({
+      totalPartnerFundedExpenses: 10000,
+      equalSharePerPartner: 5000,
+      fromPartner: "Aryan",
+      toPartner: "Yug",
+      transferAmount: 3000,
+      isSettled: false,
+    });
+
+    const threeWayExpenses: ExpenseRecord[] = [
+      {
+        id: "e-split-3way",
+        expense_name: "Mixed Bulk Order",
+        paid_by: "Split",
+        is_split: true,
+        payer_splits: [
+          { payer: "Business Bank", amount: 6000 },
+          { payer: "Aryan", amount: 2000 },
+          { payer: "Yug", amount: 2000 },
+        ],
+        date: "2026-12-07",
+        vendor: "Wholesale Depot",
+        description: "Partial bank + partners",
+        amount: 10000,
+        payment_method: "Bank Transfer",
+        receipt_url: null,
+        bill_file_name: null,
+        bill_kind: null,
+      },
+    ];
+    const bankSeed: FundTransferRecord[] = [
+      {
+        id: "t-cap",
+        transfer_type: "capital_to_bank",
+        from_party: "Capital",
+        to_party: "Business Bank",
+        amount: 10000,
+        transfer_date: "2026-12-01",
+        reference: null,
+        notes: null,
+      },
+    ];
+
+    const bankSnap = computeFundBalances([], threeWayExpenses, bankSeed);
+    expect(bankSnap.bank.expensesPaidDirectly).toBe(6000);
+    expect(bankSnap.bank.balance).toBe(4000);
+    expect(bankSnap.expenseEqualizer.isSettled).toBe(true);
+
+    const statement = buildMonthlyBankStatement([], threeWayExpenses, bankSeed, "2026-12");
+    expect(statement.totalDebits).toBe(6000);
+    expect(statement.closingBalance).toBe(4000);
+    expect(statement.entries[1]?.debit).toBe(6000);
+    expect(statement.entries[1]?.title).toContain("Bank share");
+  });
 });

@@ -7,6 +7,9 @@ import {
 } from "@/lib/formatting/dates";
 import {
   EXPENSE_PAYERS,
+  formatExpensePayersLabel,
+  getExpensePayerSplits,
+  isSplitExpense,
   type ExpensePayer,
   type ExpenseRecord,
 } from "@/lib/expenses/expense-record";
@@ -45,7 +48,8 @@ export function getExpenseMonthOptions(
 }
 
 /**
- * Filters an expense list by selected month ("all" or "YYYY-MM"), payer, and search query.
+ * Filters an expense list by selected month ("all" or "YYYY-MM"), payer ("all" | "Split" | ExpensePayer),
+ * and search query (including split payer shares).
  */
 export function filterExpensesByCriteria(
   expenses: readonly ExpenseRecord[],
@@ -62,16 +66,26 @@ export function filterExpensesByCriteria(
     if (selectedMonth && selectedMonth !== "all" && !e.date?.startsWith(selectedMonth)) {
       return false;
     }
-    if (selectedPayer && selectedPayer !== "all" && e.paid_by !== selectedPayer) {
-      return false;
+
+    const splits = getExpensePayerSplits(e);
+    if (selectedPayer && selectedPayer !== "all") {
+      if (selectedPayer === "Split") {
+        if (!isSplitExpense(e)) return false;
+      } else if (!splits.some((s) => s.payer === selectedPayer)) {
+        return false;
+      }
     }
+
     if (!q) return true;
 
+    const splitLabel = formatExpensePayersLabel(e).toLowerCase();
     return (
       e.expense_name.toLowerCase().includes(q) ||
       e.vendor.toLowerCase().includes(q) ||
       e.description.toLowerCase().includes(q) ||
       e.paid_by.toLowerCase().includes(q) ||
+      splitLabel.includes(q) ||
+      splits.some((s) => s.payer.toLowerCase().includes(q)) ||
       e.payment_method.toLowerCase().includes(q)
     );
   });
@@ -79,6 +93,7 @@ export function filterExpensesByCriteria(
 
 /**
  * Computes All-Time business expense totals and period-scoped (default "all") payer distribution.
+ * Split expenses credit each payer with their exact rupee share while counting the bill total once.
  */
 export function computeExpenseDistributionSummary(
   expenses: readonly ExpenseRecord[],
@@ -118,8 +133,12 @@ export function computeExpenseDistributionSummary(
   for (const exp of scopedExpenses) {
     const amt = Math.max(0, Number(exp.amount) || 0);
     scopedSum += amt;
-    payerTotals[exp.paid_by] = (payerTotals[exp.paid_by] || 0) + amt;
-    payerCounts[exp.paid_by] = (payerCounts[exp.paid_by] || 0) + 1;
+    for (const leg of getExpensePayerSplits(exp)) {
+      const legAmt = Math.max(0, Number(leg.amount) || 0);
+      if (legAmt <= 0) continue;
+      payerTotals[leg.payer] = (payerTotals[leg.payer] || 0) + legAmt;
+      payerCounts[leg.payer] = (payerCounts[leg.payer] || 0) + 1;
+    }
   }
 
   const roundedAllTimeTotal = round2(allTimeSum);

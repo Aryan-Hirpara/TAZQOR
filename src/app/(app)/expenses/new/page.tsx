@@ -32,7 +32,7 @@ export default function NewExpensePage() {
           <div className="border-b border-white/40 pb-3">
             <h2 className="text-base font-normal text-neutral-900">Expense Details</h2>
             <p className="text-xs font-light text-neutral-500">
-              Enter the expense name, who paid, payment method, and optional image/PDF bill
+              Enter the expense name, single or split payer details, payment method, and optional bill
             </p>
           </div>
 

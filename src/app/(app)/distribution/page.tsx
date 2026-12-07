@@ -29,6 +29,11 @@ import {
   FundTransferModal,
   type FundTransferPreset,
 } from "@/components/funds/FundTransferModal";
+import { ExpenseFormModal } from "@/components/expenses/ExpenseFormModal";
+import {
+  EXPENSE_PAYER_BAR_CLASSES,
+  ExpensePayerBadges,
+} from "@/components/expenses/ExpensePayerBadges";
 import { formatINR } from "@/lib/formatting/currency";
 import {
   extractMonthOptionsFromDates,
@@ -40,7 +45,11 @@ import {
   type PaymentCollectorStatus,
 } from "@/lib/payments/payment-collector";
 import type { NormalizedPaymentRow } from "@/app/api/payments/route";
-import type { ExpensePayer, ExpenseRecord } from "@/lib/expenses/expense-record";
+import {
+  formatExpensePayersLabel,
+  getExpensePayerSplits,
+  type ExpenseRecord,
+} from "@/lib/expenses/expense-record";
 import { computeExpenseDistributionSummary } from "@/lib/expenses/expense-summary";
 import {
   buildMonthlyBankStatement,
@@ -54,13 +63,6 @@ const COLLECTOR_BAR_CLASSES: Record<PaymentCollectorStatus, string> = {
   "Business Bank": "bg-emerald-500",
   Other: "bg-neutral-400",
   Unassigned: "bg-amber-400",
-};
-
-const PAYER_BAR_CLASSES: Record<ExpensePayer, string> = {
-  Aryan: "bg-neutral-900",
-  Yug: "bg-sky-500",
-  "Business Bank": "bg-emerald-500",
-  Other: "bg-amber-400",
 };
 
 const TRANSFER_TYPE_LABELS: Record<FundTransferRecord["transfer_type"], string> = {
@@ -100,6 +102,11 @@ export default function DistributionPage() {
   const [fundModalOpen, setFundModalOpen] = useState(false);
   const [fundModalPreset, setFundModalPreset] = useState<FundTransferPreset | null>(null);
   const [deletingTransferId, setDeletingTransferId] = useState<string | null>(null);
+  const [expenseModal, setExpenseModal] = useState<{
+    open: boolean;
+    mode: "create" | "edit";
+    expense: ExpenseRecord | null;
+  }>({ open: false, mode: "create", expense: null });
 
   const loadData = useCallback(async () => {
     try {
@@ -301,10 +308,13 @@ export default function DistributionPage() {
         return false;
       }
       if (!q) return true;
+      const splitLabel = formatExpensePayersLabel(e).toLowerCase();
       return (
         e.expense_name.toLowerCase().includes(q) ||
         e.vendor.toLowerCase().includes(q) ||
         e.paid_by.toLowerCase().includes(q) ||
+        splitLabel.includes(q) ||
+        getExpensePayerSplits(e).some((s) => s.payer.toLowerCase().includes(q)) ||
         e.payment_method.toLowerCase().includes(q)
       );
     });
@@ -1277,6 +1287,17 @@ export default function DistributionPage() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() =>
+                  setExpenseModal({ open: true, mode: "create", expense: null })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-black text-white text-xs font-medium shadow-sm hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-[#E0FE52]" aria-hidden="true" />
+                <span>Add Expense</span>
+              </button>
+
+              <button
+                type="button"
                 aria-expanded={showExpenseHistory}
                 aria-controls="expense-distribution-history"
                 onClick={() => setShowExpenseHistory((prev) => !prev)}
@@ -1357,7 +1378,7 @@ export default function DistributionPage() {
                           key={item.payer}
                           title={`${item.payer}: ${formatINR(item.amount)} (${item.percentage}%)`}
                           style={{ width: `${Math.max(4, item.percentage)}%` }}
-                          className={`h-full ${PAYER_BAR_CLASSES[item.payer]} transition-all duration-300`}
+                          className={`h-full ${EXPENSE_PAYER_BAR_CLASSES[item.payer]} transition-all duration-300`}
                         />
                       ))}
                   </div>
@@ -1372,7 +1393,7 @@ export default function DistributionPage() {
                   >
                     <div className="flex items-center gap-1.5 text-[11px] text-neutral-600">
                       <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${PAYER_BAR_CLASSES[item.payer]}`}
+                        className={`w-2 h-2 rounded-full shrink-0 ${EXPENSE_PAYER_BAR_CLASSES[item.payer]}`}
                         aria-hidden="true"
                       />
                       <span className="truncate">{item.payer}</span>
@@ -1428,36 +1449,53 @@ export default function DistributionPage() {
                     {filteredExpensesHistory.map((exp) => (
                       <div
                         key={`dist-exp-m-${exp.id}`}
-                        className="rounded-2xl bg-white/75 border border-white/90 p-3.5 flex items-start justify-between gap-2 text-xs"
+                        className="rounded-2xl bg-white/75 border border-white/90 p-3.5 space-y-2 text-xs"
                       >
-                        <div className="min-w-0">
-                          <span className="text-[10px] text-neutral-500 block">
-                            {formatDate(exp.date)}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-neutral-500 block">
+                              {formatDate(exp.date)}
+                            </span>
+                            <p className="font-medium text-neutral-900 truncate">
+                              {exp.expense_name}
+                            </p>
+                            <p className="text-[11px] text-neutral-500 font-light truncate">
+                              {exp.payment_method}
+                              {exp.vendor ? ` • ${exp.vendor}` : ""}
+                            </p>
+                          </div>
+                          <span className="font-semibold text-rose-600 shrink-0 tabular-nums">
+                            {formatINR(exp.amount)}
                           </span>
-                          <p className="font-medium text-neutral-900 truncate">
-                            {exp.expense_name}
-                          </p>
-                          <p className="text-[11px] text-neutral-500 font-light truncate">
-                            Paid by {exp.paid_by} • {exp.payment_method}
-                            {exp.vendor ? ` • ${exp.vendor}` : ""}
-                          </p>
                         </div>
-                        <span className="font-semibold text-rose-600 shrink-0">
-                          {formatINR(exp.amount)}
-                        </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-black/5">
+                          <ExpensePayerBadges expense={exp} compact />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpenseModal({ open: true, mode: "edit", expense: exp })
+                            }
+                            aria-label={`Edit ${exp.expense_name}`}
+                            className="inline-flex items-center gap-1 px-2.5 h-7 rounded-full bg-white border border-black/10 text-[11px] font-medium text-neutral-800 cursor-pointer shrink-0"
+                          >
+                            <Edit2 className="w-3 h-3" aria-hidden="true" />
+                            <span>Edit / Split</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
 
                   <div className="hidden md:block table-wrapper">
-                    <table className="w-full text-left text-xs min-w-[680px]">
+                    <table className="w-full text-left text-xs min-w-[720px]">
                       <thead className="bg-white/40 border-b border-white/60 text-neutral-500 font-normal">
                         <tr>
                           <th className="py-3.5 px-6">Date</th>
                           <th className="py-3.5 px-4">Expense</th>
                           <th className="py-3.5 px-4">Paid By</th>
                           <th className="py-3.5 px-4">Vendor &amp; Method</th>
-                          <th className="py-3.5 px-6 text-right">Amount</th>
+                          <th className="py-3.5 px-4 text-right">Amount</th>
+                          <th className="py-3.5 px-6 text-right">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/50">
@@ -1469,27 +1507,28 @@ export default function DistributionPage() {
                             <td className="py-3.5 px-4 font-medium text-neutral-900">
                               {exp.expense_name}
                             </td>
-                            <td className="py-3.5 px-4 whitespace-nowrap">
-                              <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
-                                  exp.paid_by === "Aryan"
-                                    ? "bg-neutral-900 text-[#E0FE52] border-neutral-900"
-                                    : exp.paid_by === "Yug"
-                                    ? "bg-sky-50 text-sky-800 border-sky-200/80"
-                                    : exp.paid_by === "Business Bank"
-                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200/80"
-                                    : "bg-white/80 text-neutral-800 border-black/10"
-                                }`}
-                              >
-                                {exp.paid_by}
-                              </span>
+                            <td className="py-3.5 px-4">
+                              <ExpensePayerBadges expense={exp} />
                             </td>
                             <td className="py-3.5 px-4 text-neutral-600 font-light">
                               {exp.vendor ? `${exp.vendor} • ` : ""}
                               {exp.payment_method}
                             </td>
-                            <td className="py-3.5 px-6 text-right font-semibold text-rose-600 tabular-nums">
+                            <td className="py-3.5 px-4 text-right font-semibold text-rose-600 tabular-nums whitespace-nowrap">
                               {formatINR(exp.amount)}
+                            </td>
+                            <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpenseModal({ open: true, mode: "edit", expense: exp })
+                                }
+                                aria-label={`Edit ${exp.expense_name}`}
+                                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-full bg-white/85 hover:bg-black hover:text-white border border-black/10 text-[11px] font-medium text-neutral-800 transition-all cursor-pointer"
+                              >
+                                <Edit2 className="w-3 h-3" aria-hidden="true" />
+                                <span>Edit / Split</span>
+                              </button>
                             </td>
                           </tr>
                         ))}
@@ -1516,6 +1555,22 @@ export default function DistributionPage() {
         balances={fundBalances}
         onClose={() => setFundModalOpen(false)}
         onSuccess={() => loadData()}
+      />
+
+      <ExpenseFormModal
+        open={expenseModal.open}
+        mode={expenseModal.mode}
+        expense={expenseModal.expense}
+        onClose={() => setExpenseModal({ open: false, mode: "create", expense: null })}
+        onSuccess={async (saved) => {
+          toast.success(
+            expenseModal.mode === "edit"
+              ? `Updated "${saved.expense_name}"`
+              : `Recorded "${saved.expense_name}" (${formatINR(saved.amount)})`
+          );
+          setExpenseModal({ open: false, mode: "create", expense: null });
+          await loadData();
+        }}
       />
     </div>
   );

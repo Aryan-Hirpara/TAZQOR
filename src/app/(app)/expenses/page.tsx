@@ -1,18 +1,21 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Edit2, FileText, Image as ImageIcon, PieChart, Plus, Search, Trash2, X } from "lucide-react";
+import { Edit2, FileText, Image as ImageIcon, PieChart, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { ExpenseForm } from "@/components/expenses/ExpenseForm";
+import { ExpenseFormModal } from "@/components/expenses/ExpenseFormModal";
+import {
+  EXPENSE_PAYER_BAR_CLASSES,
+  ExpensePayerBadges,
+} from "@/components/expenses/ExpensePayerBadges";
 import { ExpenseBillModal } from "@/components/expenses/ExpenseBillModal";
 import { formatINR } from "@/lib/formatting/currency";
 import {
   EXPENSE_PAYERS,
-  type ExpensePayer,
   type ExpenseRecord,
 } from "@/lib/expenses/expense-record";
 import {
@@ -20,20 +23,6 @@ import {
   filterExpensesByCriteria,
   getExpenseMonthOptions,
 } from "@/lib/expenses/expense-summary";
-
-const PAYER_BADGE_CLASSES: Record<ExpensePayer, string> = {
-  Aryan: "bg-neutral-900 text-[#E0FE52] border-neutral-900",
-  Yug: "bg-sky-50 text-sky-800 border-sky-200/80",
-  "Business Bank": "bg-emerald-50 text-emerald-800 border-emerald-200/80",
-  Other: "bg-white/80 text-neutral-800 border-black/10",
-};
-
-const PAYER_BAR_CLASSES: Record<ExpensePayer, string> = {
-  Aryan: "bg-neutral-900",
-  Yug: "bg-sky-500",
-  "Business Bank": "bg-emerald-500",
-  Other: "bg-amber-400",
-};
 
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
@@ -47,10 +36,6 @@ export default function ExpensesPage() {
   const [deleteTarget, setDeleteTarget] = useState<ExpenseRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  const editDialogRef = useRef<HTMLDialogElement>(null);
-  const pressedOutsideEditRef = useRef(false);
-  const editTitleId = useId();
 
   useEffect(() => {
     let active = true;
@@ -72,21 +57,6 @@ export default function ExpensesPage() {
     };
   }, []);
 
-  useEffect(() => {
-    const dialog = editDialogRef.current;
-    if (!dialog) return;
-
-    if (editingExpense) {
-      if (!dialog.open) {
-        dialog.returnValue = "";
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.returnValue = "";
-      dialog.close();
-    }
-  }, [editingExpense]);
-
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -107,14 +77,6 @@ export default function ExpensesPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  const isOutsideEditDialog = (
-    e: React.PointerEvent<HTMLDialogElement>,
-    dialog: HTMLDialogElement
-  ) => {
-    const r = dialog.getBoundingClientRect();
-    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
 
   const monthOptions = getExpenseMonthOptions(expenses);
@@ -219,7 +181,7 @@ export default function ExpensesPage() {
                         key={item.payer}
                         title={`${item.payer}: ${formatINR(item.amount)} (${item.percentage}%)`}
                         style={{ width: `${Math.max(4, item.percentage)}%` }}
-                        className={`h-full ${PAYER_BAR_CLASSES[item.payer]} transition-all duration-300`}
+                        className={`h-full ${EXPENSE_PAYER_BAR_CLASSES[item.payer]} transition-all duration-300`}
                       />
                     ))}
                 </div>
@@ -229,7 +191,7 @@ export default function ExpensesPage() {
               {summary.payerDistribution.map((item) => (
                 <span key={item.payer} className="inline-flex items-center gap-1 whitespace-nowrap">
                   <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${PAYER_BAR_CLASSES[item.payer]}`}
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${EXPENSE_PAYER_BAR_CLASSES[item.payer]}`}
                     aria-hidden="true"
                   />
                   <span>
@@ -297,6 +259,7 @@ export default function ExpensesPage() {
                   {payer}
                 </option>
               ))}
+              <option value="Split">Split Payments</option>
             </StyledSelect>
           </search>
 
@@ -349,13 +312,7 @@ export default function ExpensesPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${
-                        PAYER_BADGE_CLASSES[exp.paid_by]
-                      }`}
-                    >
-                      Paid by {exp.paid_by}
-                    </span>
+                    <ExpensePayerBadges expense={exp} compact />
                     <span className="text-neutral-600 font-light">
                       {exp.payment_method}{exp.vendor ? ` • ${exp.vendor}` : ""}
                     </span>
@@ -469,14 +426,8 @@ export default function ExpensesPage() {
                           </div>
                         )}
                       </td>
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
-                            PAYER_BADGE_CLASSES[exp.paid_by]
-                          }`}
-                        >
-                          {exp.paid_by}
-                        </span>
+                      <td className="py-4 px-4">
+                        <ExpensePayerBadges expense={exp} />
                       </td>
                       <td className="py-4 px-4 font-normal text-neutral-700">
                         {exp.vendor || "—"}
@@ -540,72 +491,17 @@ export default function ExpensesPage() {
       </div>
 
       {/* Edit Expense Modal */}
-      <dialog
-        ref={editDialogRef}
-        aria-labelledby={editTitleId}
-        onCancel={(e) => {
-          e.preventDefault();
+      <ExpenseFormModal
+        open={Boolean(editingExpense)}
+        mode="edit"
+        expense={editingExpense}
+        onClose={() => setEditingExpense(null)}
+        onSuccess={(updated) => {
+          setExpenses((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+          toast.success(`Updated "${updated.expense_name}"`);
           setEditingExpense(null);
         }}
-        onClose={() => {
-          if (editDialogRef.current) {
-            editDialogRef.current.returnValue = "";
-          }
-        }}
-        onPointerDown={(e) => {
-          if (editDialogRef.current) {
-            pressedOutsideEditRef.current = isOutsideEditDialog(e, editDialogRef.current);
-          }
-        }}
-        onPointerUp={(e) => {
-          if (
-            editDialogRef.current &&
-            pressedOutsideEditRef.current &&
-            isOutsideEditDialog(e, editDialogRef.current)
-          ) {
-            setEditingExpense(null);
-          }
-          pressedOutsideEditRef.current = false;
-        }}
-        className="m-auto w-[calc(100vw-2rem)] max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-[28px] bg-white/95 backdrop-blur-2xl border border-black/10 p-5 sm:p-6 text-neutral-900 shadow-2xl outline-none"
-      >
-        {editingExpense && (
-          <div className="space-y-5">
-            <div className="flex items-start justify-between gap-4 border-b border-black/5 pb-3">
-              <div>
-                <h2 id={editTitleId} className="text-lg font-semibold text-neutral-900">
-                  Edit Expense
-                </h2>
-                <p className="text-xs text-neutral-500 mt-0.5">
-                  Update expense name, who paid, payment method, or attached bill
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingExpense(null)}
-                aria-label="Close edit expense modal"
-                className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-500 transition-colors cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <ExpenseForm
-              key={editingExpense.id}
-              mode="edit"
-              initialValues={editingExpense}
-              onCancel={() => setEditingExpense(null)}
-              onSuccess={(updated) => {
-                setExpenses((prev) =>
-                  prev.map((item) => (item.id === updated.id ? updated : item))
-                );
-                toast.success(`Updated "${updated.expense_name}"`);
-                setEditingExpense(null);
-              }}
-            />
-          </div>
-        )}
-      </dialog>
+      />
 
       {/* Bill Preview Modal */}
       <ExpenseBillModal

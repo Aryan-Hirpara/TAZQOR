@@ -1,6 +1,11 @@
 import { round2 } from "@/lib/calculations/money";
+import { formatINR } from "@/lib/formatting/currency";
 import { toIstYMD } from "@/lib/formatting/dates";
-import type { ExpenseRecord } from "@/lib/expenses/expense-record";
+import {
+  getExpensePayerSplits,
+  isSplitExpense,
+  type ExpenseRecord,
+} from "@/lib/expenses/expense-record";
 import type { PaymentCollectorStatus } from "@/lib/payments/payment-collector";
 
 export const FUND_TRANSFER_TYPES = [
@@ -320,14 +325,18 @@ export function computeFundBalances(
   for (const e of expenses) {
     const amt = Math.max(0, Number(e.amount) || 0);
     totalExpensesAllSources += amt;
-    if (e.paid_by === "Aryan") {
-      aryan.expensesPaid += amt;
-    } else if (e.paid_by === "Yug") {
-      yug.expensesPaid += amt;
-    } else if (e.paid_by === "Business Bank") {
-      bankExpenses += amt;
-    } else {
-      otherExpenses += amt;
+    for (const leg of getExpensePayerSplits(e)) {
+      const legAmt = Math.max(0, Number(leg.amount) || 0);
+      if (legAmt <= 0) continue;
+      if (leg.payer === "Aryan") {
+        aryan.expensesPaid += legAmt;
+      } else if (leg.payer === "Yug") {
+        yug.expensesPaid += legAmt;
+      } else if (leg.payer === "Business Bank") {
+        bankExpenses += legAmt;
+      } else {
+        otherExpenses += legAmt;
+      }
     }
   }
 
@@ -501,9 +510,11 @@ export function buildMonthlyBankStatement(
   }
 
   for (const e of expenses) {
-    if (e.paid_by !== "Business Bank") continue;
-    const amt = round2(Math.max(0, Number(e.amount) || 0));
+    const bankLeg = getExpensePayerSplits(e).find((leg) => leg.payer === "Business Bank");
+    if (!bankLeg) continue;
+    const amt = round2(Math.max(0, Number(bankLeg.amount) || 0));
     if (amt <= 0) continue;
+    const splitSuffix = isSplitExpense(e) ? ` (Bank share of ${formatINR(e.amount)})` : "";
     rawEvents.push({
       id: `exp-${e.id}`,
       sourceId: e.id,
@@ -511,7 +522,7 @@ export function buildMonthlyBankStatement(
       rank: 3,
       createdAt: "",
       kind: "bank_expense",
-      title: `Expense: ${e.expense_name}`,
+      title: `Expense: ${e.expense_name}${splitSuffix}`,
       party: e.vendor || "Business Expense",
       methodOrRef: e.payment_method || "Bank",
       notes: e.description || "",

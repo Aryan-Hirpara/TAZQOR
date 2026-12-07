@@ -147,4 +147,67 @@ describe("expense-summary helpers (All-time + Month-wise distribution)", () => {
     expect(empty.topPayer).toBeNull();
     expect(empty.payerDistribution.every((p) => p.amount === 0 && p.percentage === 0)).toBe(true);
   });
+
+  it("distributes split expense amounts across each payer accurately without double-counting bill total", () => {
+    const splitList: ExpenseRecord[] = [
+      {
+        id: "e-split",
+        expense_name: "Heat Sealer Machine",
+        paid_by: "Split",
+        is_split: true,
+        payer_splits: [
+          { payer: "Aryan", amount: 2000 },
+          { payer: "Yug", amount: 8000 },
+        ],
+        date: "2026-12-07",
+        vendor: "PackTech India",
+        description: "",
+        amount: 10000,
+        payment_method: "UPI",
+        receipt_url: null,
+        bill_file_name: null,
+        bill_kind: null,
+      },
+    ];
+
+    const summary = computeExpenseDistributionSummary(splitList, "all", "2026-12");
+    expect(summary.allTimeTotal).toBe(10000);
+    expect(summary.allTimeCount).toBe(1);
+    expect(summary.payerTotals).toEqual({
+      Aryan: 2000,
+      Yug: 8000,
+      "Business Bank": 0,
+      Other: 0,
+    });
+    expect(summary.topPayer).toEqual({
+      payer: "Yug",
+      amount: 8000,
+      count: 1,
+      percentage: 80,
+    });
+
+    expect(
+      filterExpensesByCriteria(splitList, {
+        selectedMonth: "all",
+        selectedPayer: "Aryan",
+        search: "",
+      }).map((e) => e.id)
+    ).toEqual(["e-split"]);
+
+    expect(
+      filterExpensesByCriteria(splitList, {
+        selectedMonth: "all",
+        selectedPayer: "Split",
+        search: "yug",
+      }).map((e) => e.id)
+    ).toEqual(["e-split"]);
+
+    expect(
+      filterExpensesByCriteria(SAMPLE_EXPENSES, {
+        selectedMonth: "all",
+        selectedPayer: "Split",
+        search: "",
+      })
+    ).toEqual([]);
+  });
 });

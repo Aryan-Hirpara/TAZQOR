@@ -689,6 +689,7 @@ export type Database = {
           id: string
           is_demo: boolean
           paid_by: string
+          payer_splits: Json | null
           payment_method: string | null
           receipt_url: string | null
           updated_at: string
@@ -705,6 +706,7 @@ export type Database = {
           id?: string
           is_demo?: boolean
           paid_by?: string
+          payer_splits?: Json | null
           payment_method?: string | null
           receipt_url?: string | null
           updated_at?: string
@@ -721,6 +723,7 @@ export type Database = {
           id?: string
           is_demo?: boolean
           paid_by?: string
+          payer_splits?: Json | null
           payment_method?: string | null
           receipt_url?: string | null
           updated_at?: string

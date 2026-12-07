@@ -2,11 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   extractBillFileName,
   formatExpenseDescriptionFallback,
+  formatExpenseNotesWithSplit,
+  formatExpensePayersLabel,
+  getExpensePayerSplits,
   inferBillKind,
   isAllowedBillMimeType,
   isOwnedBillPath,
+  isSplitExpense,
   isValidExpensePayer,
   parseExpenseRow,
+  resolveAndValidateExpensePayment,
+  validateExpenseRequestBody,
 } from "@/lib/expenses/expense-record";
 
 describe("expense-record helpers", () => {
@@ -116,6 +122,131 @@ describe("expense-record helpers", () => {
     expect(isAllowedBillMimeType("application/x-msdownload")).toBe(false);
     expect(inferBillKind("bill.PDF")).toBe("pdf");
     expect(inferBillKind("photo.webp")).toBe("image");
+  });
+
+  it("validates split payer distributions, merges duplicate payers, and collapses single-payer splits", () => {
+    const validSplit = resolveAndValidateExpensePayment({
+      paidBy: "Split",
+      payerSplits: [
+        { payer: "Aryan", amount: 2000 },
+        { payer: "Yug", amount: 8000 },
+      ],
+      totalAmount: 10000,
+    });
+    expect(validSplit.error).toBeUndefined();
+    expect(validSplit.data).toEqual({
+      paidBy: "Split",
+      isSplit: true,
+      payerSplits: [
+        { payer: "Aryan", amount: 2000 },
+        { payer: "Yug", amount: 8000 },
+      ],
+    });
+
+    // Merges duplicate payer rows and collapses back to single payer when only 1 unique payer remains
+    const mergedSingle = resolveAndValidateExpensePayment({
+      paidBy: "Split",
+      payerSplits: [
+        { payer: "Aryan", amount: 4000 },
+        { payer: "Aryan", amount: 6000 },
+      ],
+      totalAmount: 10000,
+    });
+    expect(mergedSingle.data).toEqual({
+      paidBy: "Aryan",
+      isSplit: false,
+      payerSplits: [{ payer: "Aryan", amount: 10000 }],
+    });
+
+    // Rejects mismatched split total
+    const mismatch = resolveAndValidateExpensePayment({
+      paidBy: "Split",
+      payerSplits: [
+        { payer: "Aryan", amount: 2000 },
+        { payer: "Yug", amount: 7500 },
+      ],
+      totalAmount: 10000,
+    });
+    expect(mismatch.data).toBeNull();
+    expect(mismatch.error).toContain("must equal");
+  });
+
+  it("encodes and decodes split expenses cleanly via native payer_splits and fallback description tags", () => {
+    const encodedNotes = formatExpenseNotesWithSplit(
+      [
+        { payer: "Aryan", amount: 2000 },
+        { payer: "Yug", amount: 8000 },
+      ],
+      "Purchased 10,000 sealer machine together"
+    );
+    expect(encodedNotes).toBe(
+      "[Split: Aryan=2000.00; Yug=8000.00]\nPurchased 10,000 sealer machine together"
+    );
+
+    const parsedFallback = parseExpenseRow({
+      id: "exp-split-1",
+      expense_date: "2026-12-07",
+      expense_name: "Sealer Machine",
+      paid_by: "Other",
+      description: encodedNotes,
+      amount: 10000,
+      payment_method: "UPI",
+    });
+
+    expect(parsedFallback.paid_by).toBe("Split");
+    expect(parsedFallback.is_split).toBe(true);
+    expect(parsedFallback.payer_splits).toEqual([
+      { payer: "Aryan", amount: 2000 },
+      { payer: "Yug", amount: 8000 },
+    ]);
+    expect(parsedFallback.description).toBe("Purchased 10,000 sealer machine together");
+    expect(formatExpensePayersLabel(parsedFallback)).toContain("Aryan");
+    expect(formatExpensePayersLabel(parsedFallback)).toContain("Yug");
+    expect(isSplitExpense(parsedFallback)).toBe(true);
+    expect(getExpensePayerSplits(parsedFallback)).toHaveLength(2);
+
+    // Native payer_splits JSONB takes precedence
+    const parsedNative = parseExpenseRow({
+      id: "exp-split-2",
+      expense_date: "2026-12-07",
+      expense_name: "Batch Cartons",
+      paid_by: "Split",
+      payer_splits: [
+        { payer: "Business Bank", amount: 5000 },
+        { payer: "Aryan", amount: 2000 },
+        { payer: "Yug", amount: 3000 },
+      ],
+      description: "Three-way bill",
+      amount: 10000,
+    });
+    expect(parsedNative.is_split).toBe(true);
+    expect(parsedNative.payer_splits).toEqual([
+      { payer: "Business Bank", amount: 5000 },
+      { payer: "Aryan", amount: 2000 },
+      { payer: "Yug", amount: 3000 },
+    ]);
+
+    const validated = validateExpenseRequestBody(
+      {
+        expense_name: "Sealer Machine",
+        paid_by: "Split",
+        payer_splits: [
+          { payer: "Aryan", amount: 2000 },
+          { payer: "Yug", amount: 8000 },
+        ],
+        amount: 10000,
+        expense_date: "2026-12-07",
+        description: encodedNotes,
+      },
+      { businessId: "00000000-0000-0000-0000-000000000001" }
+    );
+    expect(validated.error).toBeUndefined();
+    expect(validated.data?.paid_by).toBe("Split");
+    expect(validated.data?.description).toBe("Purchased 10,000 sealer machine together");
+    expect(validated.data?.payer_splits).toEqual([
+      { payer: "Aryan", amount: 2000 },
+      { payer: "Yug", amount: 8000 },
+    ]);
   });
 });
 

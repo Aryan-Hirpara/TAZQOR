@@ -1,7 +1,7 @@
 import { DottedColumn } from "@/components/charts/DottedParticleChart";
 import { DailyBarItem } from "@/components/charts/DailyPillBarChart";
 import { MonthBarData } from "@/components/dashboard/HeroMonthBars";
-import { parseExpenseRow, RawExpenseDbRow } from "@/lib/expenses/expense-record";
+import { formatExpensePayersLabel, parseExpenseRow, RawExpenseDbRow } from "@/lib/expenses/expense-record";
 import { isComboPackCategoryName, parseComboRecipe } from "@/lib/products/combo-pack";
 import {
   computeOrderTotalWithPackaging,
@@ -425,7 +425,7 @@ export function computeDashboardMetrics(params: {
       extractLocalRecordDateKey(b.expense_date).localeCompare(extractLocalRecordDateKey(a.expense_date))
     );
     const parsedLatest = parseExpenseRow(sorted[0]);
-    latestExpenseLabel = `${parsedLatest.expense_name} • ${parsedLatest.paid_by}`;
+    latestExpenseLabel = `${parsedLatest.expense_name} • ${formatExpensePayersLabel(parsedLatest)}`;
   }
 
   const { cogs: periodCOGS, itemCount: totalItemsCount } = computeInvoicesCogs(periodInvoices);
